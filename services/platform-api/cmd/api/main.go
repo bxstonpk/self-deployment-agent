@@ -78,6 +78,11 @@ func main() {
 	}
 	dockerEngine := buildengine.NewDockerEngine(dockerCli)
 	scanner := imagescan.NewTrivyScanner(dockerCli)
+	if n, err := scanner.RemoveLeftovers(ctx); err != nil {
+		log.Printf("image scan: %v", err)
+	} else if n > 0 {
+		log.Printf("image scan: removed %d scan container(s) a restart interrupted", n)
+	}
 	runtime := runtimeengine.NewDockerRuntime(dockerCli)
 	// Module S: collect every application container's output (FR-086), and
 	// pick collection back up for containers that outlived a restart.
@@ -311,6 +316,17 @@ func main() {
 	})
 
 	go runScaleSweeper(ctx, scaleService, cfg.ScaleSweepInterval, cfg.ScaleToZeroIdleTimeout)
+	// Build images no one can still deploy or roll back to: once at start,
+	// then every 6 hours.
+	imageRetention := service.NewImageRetentionService(buildRepo, dockerEngine, cfg.ImagePruneHost)
+	go func() {
+		if n, err := imageRetention.Sweep(ctx); err != nil {
+			log.Printf("image retention: %v", err)
+		} else if n > 0 {
+			log.Printf("image retention: removed %d build image(s)", n)
+		}
+		runEvery(ctx, "image retention", 6*time.Hour, imageRetention.Sweep, "removed %d build image(s)")
+	}()
 	// Application containers whose deployment is no longer live, whatever
 	// path left them: once at start, then every minute.
 	go func() {

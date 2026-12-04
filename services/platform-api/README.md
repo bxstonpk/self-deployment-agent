@@ -246,6 +246,65 @@ swept comprehensively.
   (`deploy/gateway/Dockerfile`) is still whatever was pulled when the
   gateway image was last built; this change doesn't touch it.
 
+**Build images are kept only while someone can still use them (image
+retention).**
+- **The problem.** Every build kept its images for good. On the LAN host on
+  2026-12-04 the disk was at 89% (52 of 62 GB): some 600 build images, 273
+  untagged images (every base image a build pulls anew leaves the old one
+  untagged), 10.4 GB of build cache, and 11 containers left behind by failed
+  build steps and interrupted scans.
+- **What is kept, per application that isn't deleted**
+  (`service.ImageRetentionService`):
+  - the images of any build a deployment uses now: live, on its way,
+    waiting for approval, or suspended;
+  - the last 4 builds that went live: the current version and three to roll
+    back to;
+  - its newest build, which may be about to be deployed;
+  - any build finished in the last 24 hours.
+- **What is removed:**
+  - every other build's images. The build is marked (`images_removed_at`,
+    migration 0031), and a rollback to it, by hand or automatic, is refused
+    up front with `409 invalid_rollback_target` ("its build's images were
+    removed by image retention") instead of failing half way.
+  - everything of a deleted application, since its rows stay only for the
+    audit trail;
+  - build images no build owns (for example from a failed build) once they
+    are a day old;
+  - with `IMAGE_RETENTION_PRUNE_HOST=true` (the default), the daemon's
+    untagged images and build cache unused for a week. This is the whole
+    daemon's, so set it to `false` on a machine whose Docker other projects
+    share.
+- **When it runs:** at start and every 6 hours.
+- **Safeguards:**
+  - an image a container still uses is refused by Docker and left; its build
+    stays deployable and is tried again next time;
+  - a build's failed step no longer leaves its container behind
+    (`ForceRemove`);
+  - a scan container is removed even when the scan's caller went away, and
+    any left by a restart are removed at start.
+- **Verified:**
+  - Unit tests: what is kept and removed, deleted applications, a refused
+    removal, both rollback paths, and the setting.
+  - On the local stack's own data (346 build images, mostly from deleted
+    verification applications), the start-up sweep removed 341 and marked
+    197 builds. The 5 left were in use, or Docker refused (a container still
+    ran one). The 67 other images were untouched, and with the setting off
+    the shared build cache was left alone.
+  - `scripts/verify_image_retention.py`: two versions deployed, the first
+    build's images removed and marked as the sweep does. The rollback to it
+    was refused with that 409, and the live version kept running and
+    answering.
+- **Not verified:**
+  - The sweep removing a build of a running application (it only removes
+    builds over a day old, and the script doesn't wait). Its choice is
+    covered by unit tests.
+  - The prune of the daemon's untagged images and build cache through the
+    platform. On the LAN host the same prune was run by hand on 2026-12-04
+    (disk 89% to 34%).
+- **Known gap:** the Portal's version history still offers a rollback to a
+  build whose images were removed. The API refuses it with the message
+  above.
+
 **A build a restart interrupted is closed when platform-api starts.**
 - **The problem.** A build runs inside platform-api's own process. If
   platform-api restarts mid-build, the build never ends. While it is the

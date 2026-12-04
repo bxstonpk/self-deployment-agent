@@ -20,7 +20,7 @@ func NewBuildRepo(pool *pgxpool.Pool) *BuildRepo {
 	return &BuildRepo{pool: pool}
 }
 
-const buildColumns = `id, application_id, triggered_by, status, error_category, error_detail, image_refs, started_at, completed_at`
+const buildColumns = `id, application_id, triggered_by, status, error_category, error_detail, image_refs, started_at, completed_at, images_removed_at`
 
 func (r *BuildRepo) Create(ctx context.Context, applicationID, triggeredBy string) (domain.Build, error) {
 	return r.scanOne(ctx, `
@@ -98,7 +98,7 @@ func scanBuildRow(row rowScanner) (domain.Build, error) {
 
 	err := row.Scan(
 		&b.ID, &b.ApplicationID, &b.TriggeredBy, &status, &errorCategory, &errorDetail,
-		&imageRefsJSON, &b.StartedAt, &b.CompletedAt,
+		&imageRefsJSON, &b.StartedAt, &b.CompletedAt, &b.ImagesRemovedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Build{}, domain.ErrNotFound
@@ -150,4 +150,62 @@ func (r *BuildRepo) FailUnfinished(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("close interrupted builds: %w", err)
 	}
 	return n, nil
+}
+
+// ListForRetention is every succeeded build whose images are still on the
+// host, with whether a deployment uses it now and when it last went live
+// (service.ImageRetentionService).
+func (r *BuildRepo) ListForRetention(ctx context.Context) ([]domain.RetentionBuild, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT b.id, b.application_id, b.image_refs, b.completed_at,
+			EXISTS (SELECT 1 FROM deployments d WHERE d.build_id = b.id
+				AND d.status IN ('running', 'scanning', 'pending_approval', 'deploying', 'health_check', 'suspended')),
+			(SELECT max(d.created_at) FROM deployments d WHERE d.build_id = b.id AND d.status IN ('running', 'superseded')),
+			a.lifecycle_status = 'deleted'
+		FROM builds b JOIN applications a ON a.id = b.application_id
+		WHERE b.status = 'succeeded' AND b.images_removed_at IS NULL AND b.image_refs IS NOT NULL AND b.completed_at IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("list builds for image retention: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.RetentionBuild
+	for rows.Next() {
+		var b domain.RetentionBuild
+		var refs []byte
+		if err := rows.Scan(&b.ID, &b.ApplicationID, &refs, &b.CompletedAt, &b.InUse, &b.LastDeployedAt, &b.ApplicationDeleted); err != nil {
+			return nil, fmt.Errorf("scan build for image retention: %w", err)
+		}
+		if err := json.Unmarshal(refs, &b.ImageRefs); err != nil {
+			return nil, fmt.Errorf("unmarshal image refs: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// KnownImageRefs is every image reference any build recorded.
+func (r *BuildRepo) KnownImageRefs(ctx context.Context) (map[string]bool, error) {
+	rows, err := r.pool.Query(ctx, `SELECT DISTINCT value FROM builds, jsonb_each_text(image_refs) WHERE image_refs IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("list known image refs: %w", err)
+	}
+	defer rows.Close()
+	known := map[string]bool{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		known[ref] = true
+	}
+	return known, rows.Err()
+}
+
+// MarkImagesRemoved records that image retention removed a build's images.
+func (r *BuildRepo) MarkImagesRemoved(ctx context.Context, buildID string) error {
+	_, err := r.pool.Exec(ctx, `UPDATE builds SET images_removed_at = now() WHERE id = $1 AND images_removed_at IS NULL`, buildID)
+	if err != nil {
+		return fmt.Errorf("mark build images removed: %w", err)
+	}
+	return nil
 }

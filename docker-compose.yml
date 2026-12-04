@@ -66,6 +66,7 @@ services:
       # Development governance: a build needs the application's profile
       # (start_project). false turns that off.
       GOVERNANCE_REQUIRE_PROFILE: ${GOVERNANCE_REQUIRE_PROFILE:-true}
+      IMAGE_RETENTION_PRUNE_HOST: ${IMAGE_RETENTION_PRUNE_HOST:-true}
       # Tests run by the platform: per-service limits, a run's time limit,
       # and how many run at once. Empty means the default; see .env.example.
       TEST_RUN_MEMORY_MB: ${TEST_RUN_MEMORY_MB:-1024}

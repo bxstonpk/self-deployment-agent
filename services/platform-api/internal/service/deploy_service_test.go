@@ -1205,3 +1205,50 @@ func TestDeploymentThatGoesLiveIsToldToTheHandoffHook(t *testing.T) {
 		t.Fatalf("a failed deployment (%s) told the hook: %d", failed.Status, len(told))
 	}
 }
+
+// Image retention removed v1's images: a rollback to it is refused up
+// front, instead of failing half way when its container can't be created.
+func TestRollback_TargetWhoseImagesWereRemoved_Rejected(t *testing.T) {
+	app, build := builtApp("app-1", "overtime")
+	svc, _, _, runtime, _, builds := newDeployService(app, build, "owner-1")
+	v1, err := svc.InitiateDeploy(context.Background(), "app-1", "owner-1", domain.EnvironmentDev)
+	if err != nil {
+		t.Fatalf("setup (first deploy): %v", err)
+	}
+	deployASecondVersion(t, svc, builds, "app-1", "owner-1")
+	removed := time.Now()
+	v1Build := builds.byID[v1.BuildID]
+	v1Build.ImagesRemovedAt = &removed
+	builds.byID[v1.BuildID] = v1Build
+	startsBefore := len(runtime.started)
+
+	_, err = svc.Rollback(context.Background(), "app-1", "owner-1", v1.ID)
+	if !errors.Is(err, domain.ErrInvalidRollbackTarget) || !strings.Contains(err.Error(), "image retention") {
+		t.Fatalf("expected ErrInvalidRollbackTarget naming image retention, got %v", err)
+	}
+	if len(runtime.started) != startsBefore {
+		t.Errorf("a container was started for a build with no images: %v", runtime.started[startsBefore:])
+	}
+}
+
+func TestTriggerAutomaticRollback_PriorBuildsImagesRemoved_MarksApplicationFailed(t *testing.T) {
+	app, build := builtApp("app-1", "overtime")
+	svc, lifecycle, _, _, builds, _ := newDeployServiceForAutoRollback(app, build, "owner-1")
+	v1, err := svc.InitiateDeploy(context.Background(), "app-1", "owner-1", domain.EnvironmentDev)
+	if err != nil {
+		t.Fatalf("setup (first deploy): %v", err)
+	}
+	deployASecondVersion(t, svc, builds, "app-1", "owner-1")
+	removed := time.Now()
+	v1Build := builds.byID[v1.BuildID]
+	v1Build.ImagesRemovedAt = &removed
+	builds.byID[v1.BuildID] = v1Build
+
+	_, err = svc.TriggerAutomaticRollback(context.Background(), "app-1", "The api instance kept failing its health check.")
+	if !errors.Is(err, domain.ErrInvalidRollbackTarget) {
+		t.Fatalf("expected ErrInvalidRollbackTarget, got %v", err)
+	}
+	if lifecycle.apps["app-1"].LifecycleStatus != domain.StatusFailed {
+		t.Errorf("expected Failed, got %q", lifecycle.apps["app-1"].LifecycleStatus)
+	}
+}

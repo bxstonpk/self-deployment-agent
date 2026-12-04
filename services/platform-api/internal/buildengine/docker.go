@@ -56,6 +56,9 @@ func (e *DockerEngine) Build(ctx context.Context, req service.BuildEngineRequest
 			Tags:       []string{tag},
 			Dockerfile: "Dockerfile",
 			Remove:     true,
+			// A failed step's container too: without it every failed build
+			// left one behind (11 on the LAN host, 2026-12-04).
+			ForceRemove: true,
 		})
 		if err != nil {
 			return nil, &domain.BuildFailure{Category: domain.ErrorCategoryPlatform, Service: name, Detail: err.Error()}

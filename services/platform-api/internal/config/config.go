@@ -98,6 +98,11 @@ type Config struct {
 	SourceDir string
 	// HandoffDir keeps the IT handoff packages (DEC-033).
 	HandoffDir string
+	// ImagePruneHost lets image retention also prune the Docker daemon's
+	// untagged images and old build cache (IMAGE_RETENTION_PRUNE_HOST, on by
+	// default). That is the whole daemon's: off on a machine whose Docker
+	// other projects share.
+	ImagePruneHost bool
 	BackupHour        int
 	BackupLocation    *time.Location
 	BackupFullWeekday time.Weekday
@@ -275,6 +280,7 @@ func Load() (Config, error) {
 		BackupDir:                    getEnv("BACKUP_DIR", "/var/lib/platform/backups"),
 		SourceDir:                    getEnv("SOURCE_DIR", "/var/lib/platform/sources"),
 		HandoffDir:                   getEnv("HANDOFF_DIR", "/var/lib/platform/handoffs"),
+		ImagePruneHost:               getEnv("IMAGE_RETENTION_PRUNE_HOST", "true") != "false",
 		BackupHour:                   backupHour,
 		BackupLocation:               backupLocation,
 		BackupFullWeekday:            fullWeekday,
