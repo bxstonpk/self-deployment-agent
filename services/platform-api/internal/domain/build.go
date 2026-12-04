@@ -34,6 +34,16 @@ type Build struct {
 	ImageRefs     map[string]string // service name -> built image reference
 	StartedAt     time.Time
 	CompletedAt   *time.Time
+	// ImagesRemovedAt is when image retention removed this build's images
+	// (nil: they are still on the host). Such a build can't be deployed or
+	// rolled back to.
+	ImagesRemovedAt *time.Time
+}
+
+// Deployable is whether the build's images can be run: it succeeded and
+// image retention hasn't removed them.
+func (b Build) Deployable() bool {
+	return b.Status == BuildSucceeded && b.ImagesRemovedAt == nil
 }
 
 type BaseImage struct {

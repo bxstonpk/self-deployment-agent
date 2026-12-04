@@ -827,8 +827,11 @@ func (s *DeploymentService) Rollback(ctx context.Context, applicationID, request
 		return domain.Deployment{}, err
 	}
 	// FR-100: the target's build artifact must still be available, not
-	// purged by retention policy (FR-097).
-	if build.Status != domain.BuildSucceeded {
+	// purged by retention policy (FR-097, image retention).
+	if build.ImagesRemovedAt != nil {
+		return domain.Deployment{}, fmt.Errorf("%w: its build's images were removed by image retention", domain.ErrInvalidRollbackTarget)
+	}
+	if !build.Deployable() {
 		return domain.Deployment{}, domain.ErrInvalidRollbackTarget
 	}
 
@@ -935,8 +938,8 @@ func (s *DeploymentService) TriggerAutomaticRollback(ctx context.Context, applic
 			return domain.Deployment{}, err
 		}
 		// FR-100: the target's build artifact must still be available, not
-		// purged by retention policy (FR-097).
-		if build.Status != domain.BuildSucceeded {
+		// purged by retention policy (FR-097, image retention).
+		if !build.Deployable() {
 			ok = false
 		}
 	}

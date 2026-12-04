@@ -18,9 +18,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
@@ -47,6 +49,8 @@ func (s *TrivyScanner) Scan(ctx context.Context, imageRef string) (domain.ScanRe
 	cfg := &container.Config{
 		Image: trivyImage,
 		Cmd:   []string{"image", "--format", "json", "--quiet", "--scanners", "vuln", imageRef},
+		// Lets RemoveLeftovers find one a platform-api restart interrupted.
+		Labels: map[string]string{scanLabel: "true"},
 	}
 	hostCfg := &container.HostConfig{
 		Binds: []string{"/var/run/docker.sock:/var/run/docker.sock"},
@@ -59,7 +63,13 @@ func (s *TrivyScanner) Scan(ctx context.Context, imageRef string) (domain.ScanRe
 	if err != nil {
 		return domain.ScanReport{}, fmt.Errorf("create scan container: %w", err)
 	}
-	defer func() { _ = s.cli.ContainerRemove(ctx, created.ID, types.ContainerRemoveOptions{Force: true}) }()
+	// Removed on a context of its own: on the request's, a scan whose caller
+	// went away left its container behind (two on the LAN host, 2026-12-04).
+	defer func() {
+		rmCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = s.cli.ContainerRemove(rmCtx, created.ID, types.ContainerRemoveOptions{Force: true})
+	}()
 
 	if err := s.cli.ContainerStart(ctx, created.ID, types.ContainerStartOptions{}); err != nil {
 		return domain.ScanReport{}, fmt.Errorf("start scan container: %w", err)
@@ -126,4 +136,23 @@ func parseTrivyReport(imageRef string, raw []byte) (domain.ScanReport, error) {
 	}
 	report.Passed = report.CriticalCount == 0
 	return report, nil
+}
+
+// scanLabel marks the platform's scan containers.
+const scanLabel = "platform.scan"
+
+// RemoveLeftovers removes scan containers a platform-api restart
+// interrupted: nothing else would. Run at start, when no scan is running.
+func (s *TrivyScanner) RemoveLeftovers(ctx context.Context) (int, error) {
+	list, err := s.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", scanLabel))})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, c := range list {
+		if err := s.cli.ContainerRemove(ctx, c.ID, types.ContainerRemoveOptions{Force: true}); err == nil {
+			n++
+		}
+	}
+	return n, nil
 }
