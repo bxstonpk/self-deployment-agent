@@ -16,6 +16,8 @@ import (
 type MetricsStore interface {
 	AppendResourceSamples(ctx context.Context, samples []domain.ResourceSample) error
 	AddRequestBuckets(ctx context.Context, buckets []domain.RequestBucket) error
+	AppendRequestEvents(ctx context.Context, events []domain.RequestEvent) error
+	AppendHostSample(ctx context.Context, sample domain.HostSample) error
 	QueryResource(ctx context.Context, q domain.MetricsQuery) ([]domain.ResourceSample, error)
 	QueryTraffic(ctx context.Context, q domain.MetricsQuery) ([]domain.RequestBucket, error)
 	LastResourceSampleAt(ctx context.Context, applicationID string) (time.Time, bool, error)
@@ -45,12 +47,20 @@ type trafficKey struct {
 }
 
 // TrafficRecorder accumulates what the proxy sees, in memory, and hands it
-// over a minute at a time. A request is cheap to record and expensive to
-// store: one row per service per minute, not one per request.
+// over on each sweep: per-minute counts (request_buckets, what alerts and
+// the application's own metrics read) and the requests themselves
+// (request_events, what the analytics history reads).
 type TrafficRecorder struct {
 	mu      sync.Mutex
 	buckets map[trafficKey]*domain.RequestBucket
+	events  []domain.RequestEvent
+	dropped int64
 }
+
+// maxPendingEvents bounds what is held in memory while the database can't
+// take it. At today's traffic (a few thousand requests a day) it is hours
+// of requests; past it the oldest are dropped and the drop is logged.
+const maxPendingEvents = 100000
 
 func NewTrafficRecorder() *TrafficRecorder {
 	return &TrafficRecorder{buckets: map[trafficKey]*domain.RequestBucket{}}
@@ -58,28 +68,60 @@ func NewTrafficRecorder() *TrafficRecorder {
 
 // Record is called once per proxied request, on the request's own
 // goroutine, so it does no I/O.
-func (t *TrafficRecorder) Record(applicationID, service string, environment domain.Environment, status int, latency time.Duration) {
-	if applicationID == "" {
+func (t *TrafficRecorder) Record(ev domain.RequestEvent) {
+	if ev.ApplicationID == "" {
 		return
 	}
-	key := trafficKey{applicationID, service, string(environment), time.Now().UTC().Truncate(time.Minute)}
-	ms := float64(latency.Microseconds()) / 1000
+	if ev.At.IsZero() {
+		ev.At = time.Now()
+	}
+	ev.At = ev.At.UTC()
+	key := trafficKey{ev.ApplicationID, ev.Service, string(ev.Environment), ev.At.Truncate(time.Minute)}
+	ms := float64(ev.Latency.Microseconds()) / 1000
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.buckets[key]
 	if b == nil {
-		b = &domain.RequestBucket{ApplicationID: applicationID, Service: service, Environment: environment, Minute: key.minute}
+		b = &domain.RequestBucket{ApplicationID: ev.ApplicationID, Service: ev.Service, Environment: ev.Environment, Minute: key.minute}
 		t.buckets[key] = b
 	}
 	b.Requests++
-	if domain.IsRequestError(status) {
+	if domain.IsRequestError(ev.Status) {
 		b.Errors++
 	}
 	b.LatencyMsTotal += ms
 	if ms > b.LatencyMsMax {
 		b.LatencyMsMax = ms
 	}
+	t.events = append(t.events, ev)
+	t.trimLocked()
+}
+
+func (t *TrafficRecorder) trimLocked() {
+	if over := len(t.events) - maxPendingEvents; over > 0 {
+		t.events = append([]domain.RequestEvent(nil), t.events[over:]...)
+		t.dropped += int64(over)
+	}
+}
+
+// DrainEvents hands over the requests recorded since the last call, and
+// how many were dropped for want of room since then.
+func (t *TrafficRecorder) DrainEvents() ([]domain.RequestEvent, int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out, dropped := t.events, t.dropped
+	t.events, t.dropped = nil, 0
+	return out, dropped
+}
+
+// PutBackEvents returns drained requests after a failed flush, ahead of
+// whatever arrived since, so the order stays the order they happened in.
+func (t *TrafficRecorder) PutBackEvents(events []domain.RequestEvent) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.events = append(append([]domain.RequestEvent(nil), events...), t.events...)
+	t.trimLocked()
 }
 
 func (t *TrafficRecorder) Drain() []domain.RequestBucket {
@@ -126,7 +168,13 @@ type MetricsService struct {
 	states      MetricsStateLister
 	events      MetricsScaleEventLister
 	interval    time.Duration
+	// host reads the host's own CPU and memory; nil stores none.
+	host       func() (domain.HostSample, bool)
+	lastHostAt time.Time
 }
+
+// SetHost makes every sweep also store the host's latest reading.
+func (s *MetricsService) SetHost(read func() (domain.HostSample, bool)) { s.host = read }
 
 func NewMetricsService(apps ApplicationGetter, owners ApplicationOwnerRepository, store MetricsStore,
 	sampler UsageSampler, traffic *TrafficRecorder, deployments MetricsDeploymentLookup,
@@ -145,6 +193,17 @@ func (s *MetricsService) Collect(ctx context.Context) (int, error) {
 			log.Printf("metrics: traffic not stored, kept for the next sweep: %v", err)
 		}
 	}
+	events, dropped := s.traffic.DrainEvents()
+	if dropped > 0 {
+		log.Printf("metrics: %d request(s) dropped from the analytics history: the database did not take them in time", dropped)
+	}
+	if len(events) > 0 {
+		if err := s.store.AppendRequestEvents(ctx, events); err != nil {
+			s.traffic.PutBackEvents(events)
+			log.Printf("metrics: %d request(s) not stored, kept for the next sweep: %v", len(events), err)
+		}
+	}
+	s.storeHostSample(ctx)
 	usage, err := s.sampler.SampleUsage(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("sample containers: %w", err)
@@ -165,6 +224,28 @@ func (s *MetricsService) Collect(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return len(samples), nil
+}
+
+// storeHostSample keeps the host's latest reading, once: the host sampler
+// reads more often than this sweep runs, and a reading it already stored,
+// or one gone stale because the sampler stopped, is not stored again.
+func (s *MetricsService) storeHostSample(ctx context.Context) {
+	if s.host == nil {
+		return
+	}
+	h, ok := s.host()
+	if !ok || h.SampledAt.IsZero() || !h.SampledAt.After(s.lastHostAt) {
+		return
+	}
+	if time.Since(h.SampledAt) > 2*s.interval+time.Minute {
+		return
+	}
+	h.SampledAt = h.SampledAt.UTC()
+	if err := s.store.AppendHostSample(ctx, h); err != nil {
+		log.Printf("metrics: host reading not stored: %v", err)
+		return
+	}
+	s.lastHostAt = h.SampledAt
 }
 
 func (s *MetricsService) isOwner(ctx context.Context, applicationID, userID string) (bool, error) {

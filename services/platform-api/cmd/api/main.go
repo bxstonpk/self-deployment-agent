@@ -23,6 +23,7 @@ import (
 	"platform-api/internal/buildengine"
 	"platform-api/internal/config"
 	"platform-api/internal/db"
+	"platform-api/internal/domain"
 	"platform-api/internal/hostdisk"
 	"platform-api/internal/hostinfo"
 	"platform-api/internal/httpapi"
@@ -270,6 +271,18 @@ func main() {
 	hostSampler := hostinfo.NewSampler("/proc", 180)
 	adminService := service.NewAdminOverviewService(postgres.NewAdminRepo(pool), hostSampler, admins,
 		func() (float64, error) { return hostdisk.UsedPercent(cfg.BackupDir) }, cfg.MetricsSampleInterval)
+	// The analytics history keeps the host's readings too.
+	metricsService.SetHost(func() (domain.HostSample, bool) {
+		// The history's last point, not Status: the first reading has no
+		// CPU figure yet and is not in the history.
+		points := hostSampler.History()
+		if len(points) == 0 {
+			return domain.HostSample{}, false
+		}
+		p := points[len(points)-1]
+		return domain.HostSample{SampledAt: p.At, CPUPercent: p.CPUPercent, MemoryUsed: p.MemoryUsed,
+			MemoryTotal: p.MemoryTotal, Load1: hostSampler.Status().Load1}, true
+	})
 	adminHandler := httpapi.NewAdminHandler(adminService, cfg.PublicBaseURL)
 	adminHandler.SetLifecycle(lifecycleService)
 
@@ -339,6 +352,20 @@ func main() {
 	}()
 	go runMetricsSampler(ctx, metricsService, cfg.MetricsSampleInterval)
 	go runHostSampler(ctx, hostSampler, 5*time.Second)
+	// Readings folded into per-minute and per-hour rows, each tier purged
+	// at its own retention: once at start, then every 5 minutes.
+	rollup := service.NewMetricsRollupService(metricRepo, service.MetricsRetention{
+		Raw: cfg.MetricsRawRetention, Minutes: cfg.MetricsMinuteRetention, Requests: cfg.RequestEventRetention,
+	})
+	go func() {
+		log.Printf("metrics history: keeping %s", rollup.Retention().Describe())
+		if n, err := rollup.Sweep(ctx); err != nil {
+			log.Printf("metrics history: %v", err)
+		} else if n > 0 {
+			log.Printf("metrics history: purged %d row(s) past retention", n)
+		}
+		runEvery(ctx, "metrics history", 5*time.Minute, rollup.Sweep, "purged %d row(s) past retention")
+	}()
 	go runHealthSweeper(ctx, healthService, cfg.HealthSweepInterval)
 	go runDevCopySweeper(ctx, devCopyService, time.Minute)
 	// Failed applications that never ran are removed, their names freed.

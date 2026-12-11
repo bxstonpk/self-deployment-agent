@@ -2034,10 +2034,9 @@ cross-application administrator view would be audited — it doesn't exist.
   decision: it is explicitly an administrator and auditor view, and by
   `DEC-002` (Decided 2026-09-11) those roles don't exist, permanently, for
   this deployment.
-- **NFR-032 retention is not implemented.** Its durations are TBD, so
-  nothing is purged: one row per container per interval, plus one per
-  service per minute of traffic, accumulate. Same standing gap as Module
-  S's FR-088.
+- **NFR-032's retention durations are still TBD.** The purge exists (see
+  **The analytics history** below), but every period defaults to 0, which
+  keeps everything; `request_buckets` is never purged.
 - **No custom application metrics.** FR-090's alternative flow allows an
   application to expose its own metrics endpoint for collection; only the
   platform's own baseline is collected.
@@ -2084,6 +2083,141 @@ byte-identical to a random id's. Finally it suspends the application and
 confirms that the answer then contains no samples at all — not zeros —
 and says why, that no audit entry is written for a metrics read, and that
 deleting the application leaves no container behind.
+
+## The analytics history
+
+Collection for the history view: traffic over any past window, CPU and
+memory against traffic, errors, and which visitor used which
+application. This part only collects; the API and the Portal page that
+read it are the next steps.
+
+### What is stored
+
+- **`request_events`: one row per request the proxy forwards.** Each row
+  holds:
+  - time, application, service, environment;
+  - visitor, client IP, method;
+  - the **route**: the path inside the service with ids replaced, so
+    `/items/123` is stored as `/items/:id`. Ids are digits, UUIDs, hex of
+    16+ characters, or any segment over 40 characters. The query string
+    is never stored;
+  - the **kind**: `page` (a browser navigation), `asset` (scripts, styles,
+    fonts, images), `health` (`/health`, `/healthz`, …) or `api`
+    (everything else);
+  - status, latency and response size.
+
+  The rows are raw, so how traffic is counted (every hit, page views and
+  actions only, repeats within a few minutes collapsed, visits) can be
+  decided in the read side and changed later without collecting again.
+  Requests are held in memory and written with one `COPY` per sampler
+  sweep. A failed write keeps them for the next sweep. Past 100,000
+  waiting requests, the oldest are dropped and the drop is logged.
+- **The visitor is a browser, known by a cookie, not by IP.** On the LAN
+  every request reaches the server from the router's address
+  (192.168.10.254, the only client IP in a day of gateway logs), so the
+  IP can't tell people apart.
+  - **How the cookie works:** the proxy gives a browser `cp_vid` on its
+    first request. It is a random 22-character id: `HttpOnly`,
+    `SameSite=Lax`, `Path=/` (one browser is one visitor across every
+    application), kept for 400 days. Nobody signs in for it.
+  - **What the application sees:** the cookie is taken off the request
+    before it reaches the application; the application's own cookies pass
+    through untouched.
+  - **When a request counts as a new visitor:** `new_visitor` marks the
+    first request from a browser, and every request from a client that
+    keeps no cookies (curl, scripts). An id the platform didn't issue is
+    replaced.
+  - **What a visitor is not:** a person. Another browser, a private
+    window or cleared cookies is a new visitor.
+- **`host_samples`: the host's own CPU, memory and load.** Taken on each
+  sampler sweep from the host sampler, which until now kept only 15
+  minutes in memory.
+- **Roll-ups: `resource_minutes`/`resource_hours` and `host_minutes`/`host_hours`.**
+  - **Schedule:** made every 5 minutes (and at start) from the raw
+    readings: count, average and maximum CPU and memory.
+  - **Which periods:** only completed minutes and hours are rolled up. Each
+    run recomputes from 5 minutes before the last rolled-up minute, so
+    late readings are picked up. The first run folds the whole history.
+  - **Hours from minutes:** hours are built from minutes, with averages
+    weighted by readings.
+
+### Retention
+
+| Tier | Setting | Default |
+|---|---|---|
+| Raw container and host readings | `METRICS_RAW_RETENTION_DAYS` | 0 (keep) |
+| Per-minute roll-ups | `METRICS_MINUTE_RETENTION_DAYS` | 0 (keep) |
+| Per-hour roll-ups | none | always kept |
+| Requests | `REQUEST_EVENT_RETENTION_DAYS` | 0 (keep) |
+
+- **Why the defaults keep everything:** NFR-032's durations are TBD, so
+  the platform doesn't pick them. The proposal on the table (raw 14 days,
+  minutes 180, requests 90) is not a decision.
+- **How the purge runs:** it runs after the roll-up, in batches of
+  10,000. If the roll-up failed, nothing is purged: raw readings are only
+  let go once what they add up to is stored.
+
+### Known gaps
+
+- **A visitor is a browser, not a person,** and there is no way to name
+  one yet.
+- **Cold starts that fail are still not recorded.** The proxy refuses the
+  request before it knows the application's id.
+- **Deleting an application keeps its rows.** Deletion renames the
+  application rather than removing its row, so its requests and readings
+  stay. They are only removed with the row, by `ON DELETE CASCADE`.
+- **When several containers serve one service in the same minute,** as
+  during a deploy's handover, the minute's average mixes them rather than
+  summing them.
+- **Retention is only partly verified.** The roll-up was checked live;
+  the purge statements were run live only inside a transaction that was
+  rolled back. The Go purge path is unit-tested with a fake store.
+
+### Verifying it
+
+`scripts/verify_analytics_collection.py`, against the live stack (no
+restart):
+
+```bash
+python services/platform-api/scripts/verify_analytics_collection.py
+```
+
+The script deploys a react + go application and uses it through the
+gateway with browser headers. All checks passed in the run that verified
+this.
+
+**The visitor cookie**
+- The first page view got `cp_vid=…; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax`.
+- The same browser's next four requests got no new cookie:
+  - the page's script;
+  - `/api/items`;
+  - `/api/items/123`;
+  - `/api/healthz`.
+- Two cookie-less requests got two different ids.
+
+**What was stored**
+- Seven rows, exactly as sent.
+- The browser's five rows share one visitor, and only the first is
+  marked new.
+- The routes and kinds were:
+  - `/` page;
+  - `/assets/index-….js` asset;
+  - `/items` api;
+  - `/items/:id` api (the template's 404);
+  - `/healthz` health (also a 404 from the template).
+- Every row has a client IP. Locally that was Docker's bridge, 172.18.0.1.
+
+**Roll-ups and purge**
+- Host readings landed every sweep: 20 in two minutes, at a 5 s interval.
+- The roll-up:
+  - The application's minutes appeared on the next 5-minute run. Each
+    minute's count, CPU average and memory peak equalled the raw rows'.
+  - Hours folded exactly the minutes they cover: 31,669 readings both
+    ways, over 247 hours of the local stack's history.
+  - Folding the whole local history (31,719 readings) took 37 ms of query
+    time. The LAN host's 1.5 million should take a few seconds, once.
+- The five purge statements ran without error, inside a transaction that
+  was rolled back.
 
 ## How signed approvals work (DEC-017)
 

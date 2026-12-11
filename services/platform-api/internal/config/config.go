@@ -88,12 +88,20 @@ type Config struct {
 	// (2026-10-23). Zero keeps them forever.
 	LogRetention time.Duration
 
+	// Analytics history retention, per tier: raw container and host
+	// readings, their per-minute roll-ups, and the proxy's requests.
+	// Per-hour roll-ups are always kept. Zero (the default) keeps a tier
+	// forever: NFR-032's durations are TBD, so the platform doesn't pick.
+	MetricsRawRetention    time.Duration
+	MetricsMinuteRetention time.Duration
+	RequestEventRetention  time.Duration
+
 	// Database backups (FR-064) on DEC-025's schedule: a full backup on
 	// BackupFullWeekday, a differential every other day, each from
 	// BackupHour local to BackupLocation. BackupDir is where the sealed
 	// files go — a volume of its own in docker-compose.yml.
-	BackupEnabled     bool
-	BackupDir         string
+	BackupEnabled bool
+	BackupDir     string
 	// SourceDir keeps every build's source archive, for approvers to review.
 	SourceDir string
 	// HandoffDir keeps the IT handoff packages (DEC-033).
@@ -102,7 +110,7 @@ type Config struct {
 	// untagged images and old build cache (IMAGE_RETENTION_PRUNE_HOST, on by
 	// default). That is the whole daemon's: off on a machine whose Docker
 	// other projects share.
-	ImagePruneHost bool
+	ImagePruneHost    bool
 	BackupHour        int
 	BackupLocation    *time.Location
 	BackupFullWeekday time.Weekday
@@ -210,6 +218,18 @@ func Load() (Config, error) {
 	if err != nil || logRetentionDays < 0 {
 		return Config{}, fmt.Errorf("LOG_RETENTION_DAYS must be a whole number of days (0 keeps logs forever)")
 	}
+	rawRetention, err := getEnvRetentionDays("METRICS_RAW_RETENTION_DAYS")
+	if err != nil {
+		return Config{}, err
+	}
+	minuteRetention, err := getEnvRetentionDays("METRICS_MINUTE_RETENTION_DAYS")
+	if err != nil {
+		return Config{}, err
+	}
+	requestRetention, err := getEnvRetentionDays("REQUEST_EVENT_RETENTION_DAYS")
+	if err != nil {
+		return Config{}, err
+	}
 	backupHour, err := strconv.Atoi(getEnv("BACKUP_HOUR", "1"))
 	if err != nil || backupHour < 0 || backupHour > 23 {
 		return Config{}, fmt.Errorf("BACKUP_HOUR must be an hour of the day, 0-23")
@@ -286,6 +306,9 @@ func Load() (Config, error) {
 		BackupFullWeekday:            fullWeekday,
 		BackupSweep:                  backupSweep,
 		LogRetention:                 time.Duration(logRetentionDays) * 24 * time.Hour,
+		MetricsRawRetention:          rawRetention,
+		MetricsMinuteRetention:       minuteRetention,
+		RequestEventRetention:        requestRetention,
 		AuthMode:                     authMode,
 		EnrollmentCode:               enrollmentCode,
 		AllowedEmailDomains:          getEnvList("PLATFORM_ALLOWED_EMAIL_DOMAINS", ""),
@@ -421,4 +444,14 @@ func getEnvSeconds(key string, fallbackSeconds int) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a positive integer number of seconds, got %q", key, v)
 	}
 	return time.Duration(n) * time.Second, nil
+}
+
+// getEnvRetentionDays reads a retention period in whole days; empty or 0
+// keeps forever.
+func getEnvRetentionDays(key string) (time.Duration, error) {
+	days, err := strconv.Atoi(getEnv(key, "0"))
+	if err != nil || days < 0 {
+		return 0, fmt.Errorf("%s must be a whole number of days (0 keeps forever)", key)
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
 }

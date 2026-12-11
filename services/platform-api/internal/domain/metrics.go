@@ -15,15 +15,9 @@
 // for a quiet application (docs/13_API_Requirements.md §5.5's
 // "partial/unavailable indicator").
 //
-// Deliberately not implemented here, rather than approximated:
-//
-//   - FR-092 (threshold alerting). The thresholds are specified nowhere —
-//     FR-092 itself defers them to the non-functional requirements, which
-//     don't set any for metrics — and alerts on invented numbers are worse
-//     than none.
-//   - FR-093 (platform-wide dashboard). It is explicitly an administrator
-//     and auditor view, and those roles don't exist yet (DEC-001).
-//   - NFR-032 retention. Its durations are TBD, so nothing is purged.
+// Alerting on these (FR-092) is alert_service.go; the longer history and
+// its roll-ups and retention are analytics.go and metrics_rollup.go. Every
+// retention period there defaults to "keep": NFR-032's durations are TBD.
 package domain
 
 import (

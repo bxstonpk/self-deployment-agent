@@ -16,6 +16,27 @@ type fakeMetricStore struct {
 	lastSample *time.Time
 	bucketErr  error
 	lastQuery  domain.MetricsQuery
+	events     []domain.RequestEvent
+	eventErr   error
+	hosts      []domain.HostSample
+}
+
+func (f *fakeMetricStore) AppendRequestEvents(ctx context.Context, e []domain.RequestEvent) error {
+	if f.eventErr != nil {
+		return f.eventErr
+	}
+	f.events = append(f.events, e...)
+	return nil
+}
+
+func (f *fakeMetricStore) AppendHostSample(ctx context.Context, h domain.HostSample) error {
+	f.hosts = append(f.hosts, h)
+	return nil
+}
+
+func event(status int, latency time.Duration) domain.RequestEvent {
+	return domain.RequestEvent{ApplicationID: "app-1", Service: "api", Environment: domain.EnvironmentDev,
+		VisitorID: "v1", Route: "/", Kind: domain.RequestAPI, Status: status, Latency: latency}
 }
 
 func (f *fakeMetricStore) AppendResourceSamples(ctx context.Context, s []domain.ResourceSample) error {
@@ -111,11 +132,11 @@ func newMetricsFixture(running bool) metricsFixture {
 
 func TestTraffic_CountsRequestsErrorsAndLatency(t *testing.T) {
 	rec := service.NewTrafficRecorder()
-	rec.Record("app-1", "api", domain.EnvironmentDev, 200, 10*time.Millisecond)
-	rec.Record("app-1", "api", domain.EnvironmentDev, 500, 20*time.Millisecond)
+	rec.Record(event(200, 10*time.Millisecond))
+	rec.Record(event(500, 20*time.Millisecond))
 	// A 404 is the caller asking for something that isn't there, not the
 	// application failing: counted as a request, not as an error.
-	rec.Record("app-1", "api", domain.EnvironmentDev, 404, 5*time.Millisecond)
+	rec.Record(event(404, 5*time.Millisecond))
 
 	buckets := rec.Drain()
 	if len(buckets) != 1 {
@@ -134,9 +155,9 @@ func TestTraffic_CountsRequestsErrorsAndLatency(t *testing.T) {
 // arrived while the store was unreachable.
 func TestTraffic_PutBackAddsToWhatArrivedSince(t *testing.T) {
 	rec := service.NewTrafficRecorder()
-	rec.Record("app-1", "api", domain.EnvironmentDev, 200, 10*time.Millisecond)
+	rec.Record(event(200, 10*time.Millisecond))
 	drained := rec.Drain()
-	rec.Record("app-1", "api", domain.EnvironmentDev, 500, 30*time.Millisecond)
+	rec.Record(event(500, 30*time.Millisecond))
 
 	rec.PutBack(drained)
 
@@ -171,7 +192,7 @@ func TestMetrics_CollectStoresOneSamplePerTaggedContainer(t *testing.T) {
 func TestMetrics_TrafficIsKeptWhenTheStoreRefusesIt(t *testing.T) {
 	f := newMetricsFixture(true)
 	f.store.bucketErr = errors.New("store unreachable")
-	f.traffic.Record("app-1", "api", domain.EnvironmentDev, 200, 5*time.Millisecond)
+	f.traffic.Record(event(200, 5*time.Millisecond))
 
 	if _, err := f.svc.Collect(context.Background()); err != nil {
 		t.Fatalf("a traffic flush failure should not fail the whole sweep: %v", err)
@@ -257,5 +278,62 @@ func TestMetrics_SaysWhyThereIsNothingToShow(t *testing.T) {
 	}
 	if !snapshot.Collecting || snapshot.Note != "" {
 		t.Fatalf("a fresh reading should report healthy collection with nothing to explain: %+v", snapshot)
+	}
+}
+
+func TestMetrics_RequestsAreStoredAndKeptWhenTheStoreRefusesThem(t *testing.T) {
+	f := newMetricsFixture(true)
+	f.store.eventErr = errors.New("store unreachable")
+	f.traffic.Record(event(200, 5*time.Millisecond))
+	if _, err := f.svc.Collect(context.Background()); err != nil {
+		t.Fatalf("a request flush failure should not fail the sweep: %v", err)
+	}
+	f.traffic.Record(event(500, 5*time.Millisecond))
+	f.store.eventErr = nil
+	if _, err := f.svc.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.store.events) != 2 || f.store.events[0].Status != 200 || f.store.events[1].Status != 500 {
+		t.Fatalf("expected both requests, oldest first: %+v", f.store.events)
+	}
+	if f.store.events[0].At.IsZero() || f.store.events[0].At.Location() != time.UTC {
+		t.Fatalf("request time not stamped in UTC: %v", f.store.events[0].At)
+	}
+}
+
+func TestTraffic_BoundsWhatItHoldsAndCountsTheDrop(t *testing.T) {
+	rec := service.NewTrafficRecorder()
+	for i := 0; i < 100005; i++ {
+		rec.Record(event(200, time.Millisecond))
+	}
+	events, dropped := rec.DrainEvents()
+	if len(events) != 100000 || dropped != 5 {
+		t.Fatalf("held %d, dropped %d", len(events), dropped)
+	}
+}
+
+func TestMetrics_StoresEachHostReadingOnce(t *testing.T) {
+	f := newMetricsFixture(true)
+	at := time.Now()
+	f.svc.SetHost(func() (domain.HostSample, bool) {
+		return domain.HostSample{SampledAt: at, CPUPercent: 40, MemoryUsed: 1, MemoryTotal: 2}, true
+	})
+	for i := 0; i < 2; i++ {
+		if _, err := f.svc.Collect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.store.hosts) != 1 || f.store.hosts[0].CPUPercent != 40 {
+		t.Fatalf("expected one host reading, got %+v", f.store.hosts)
+	}
+
+	// A reading the sampler stopped refreshing long ago is not news.
+	g := newMetricsFixture(true)
+	g.svc.SetHost(func() (domain.HostSample, bool) {
+		return domain.HostSample{SampledAt: time.Now().Add(-time.Hour)}, true
+	})
+	_, _ = g.svc.Collect(context.Background())
+	if len(g.store.hosts) != 0 {
+		t.Fatal("a stale host reading was stored")
 	}
 }
