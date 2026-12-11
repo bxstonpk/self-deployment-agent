@@ -38,7 +38,7 @@ type ScaleResolver interface {
 // requests, errors and latency without the application instrumenting
 // anything. Recording happens in memory, on the request's own goroutine.
 type TrafficRecorder interface {
-	Record(applicationID, service string, environment domain.Environment, status int, latency time.Duration)
+	Record(ev domain.RequestEvent)
 }
 
 type ProxyHandler struct {
@@ -145,18 +145,31 @@ func (h *ProxyHandler) forward(w http.ResponseWriter, r *http.Request, appName, 
 		return
 	}
 	proxyReq.Header = r.Header.Clone()
+	visitor, newVisitor := visitorFrom(r)
+	stripVisitorCookie(proxyReq.Header)
+
+	ev := domain.RequestEvent{
+		ApplicationID: resolved.ApplicationID, Service: resolved.ServiceName, Environment: resolved.Environment,
+		VisitorID: visitor, NewVisitor: newVisitor, ClientIP: clientIP(r), Method: r.Method,
+		Route: domain.RouteTemplate(remainder), Kind: domain.ClassifyRequest(r.Method, remainder, r.Header),
+	}
+	if newVisitor {
+		setVisitorCookie(w, visitor)
+	}
 
 	// Timed around the application's own answer, not the cold start before
 	// it: waiting for a container to start is a scale event (FR-056), not
 	// the application being slow.
 	started := time.Now()
+	ev.At = started
 	resp, err := h.client.Do(proxyReq)
 	if err != nil {
-		h.traffic.Record(resolved.ApplicationID, resolved.ServiceName, resolved.Environment, http.StatusBadGateway, time.Since(started))
+		ev.Status, ev.Latency = http.StatusBadGateway, time.Since(started)
+		h.traffic.Record(ev)
 		writeError(w, http.StatusBadGateway, "upstream_unreachable", "the application did not respond")
 		return
 	}
-	h.traffic.Record(resolved.ApplicationID, resolved.ServiceName, resolved.Environment, resp.StatusCode, time.Since(started))
+	ev.Status, ev.Latency = resp.StatusCode, time.Since(started)
 	defer resp.Body.Close()
 
 	for k, vv := range resp.Header {
@@ -165,7 +178,8 @@ func (h *ProxyHandler) forward(w http.ResponseWriter, r *http.Request, appName, 
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	ev.ResponseBytes, _ = io.Copy(w, resp.Body)
+	h.traffic.Record(ev)
 }
 
 // needsTrailingSlash reports a page request for a service's bare address,

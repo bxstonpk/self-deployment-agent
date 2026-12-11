@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"platform-api/internal/domain"
 )
@@ -71,7 +70,7 @@ func (f *fakeAppScale) EnsureRunningByName(ctx context.Context, appName, service
 
 type nopTraffic struct{}
 
-func (nopTraffic) Record(string, string, domain.Environment, int, time.Duration) {}
+func (nopTraffic) Record(domain.RequestEvent) {}
 
 func newAppProxy(t *testing.T) (*ProxyHandler, *fakeAppScale) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

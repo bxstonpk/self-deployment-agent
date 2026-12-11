@@ -434,6 +434,7 @@ keeps neither how they run nor the database's data, which is in a volume.
 | IT handoff: promoted to production with a signed approval, packed by itself, made again with new data, downloaded, then run from the package alone with `docker load` + `docker compose up` | `services/platform-api/scripts/verify_handoff.py` |
 | No container outlives its deployment: a woken API is stopped when the next version goes live, the database then sleeps, the orphan sweep removes a stray container within a minute; a build a restart interrupted is closed as failed and the next build goes through | `services/platform-api/scripts/verify_orphans.py` |
 | Image retention: a rollback to a build whose images were removed is refused up front, the live version untouched | `services/platform-api/scripts/verify_image_retention.py` |
+| Analytics collection: the cp_vid visitor cookie, every request stored with visitor, route and kind, host readings, minute/hour roll-ups matching the raw rows | `services/platform-api/scripts/verify_analytics_collection.py` |
 | Gateway routes, installers on Windows and Linux, a real Claude Code deploy | described in sections 4–5; run by hand for PR "LAN onboarding" |
 
 ## 9. สรุปภาษาไทย (Quick start)
