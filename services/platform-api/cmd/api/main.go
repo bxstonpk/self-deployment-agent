@@ -233,6 +233,12 @@ func main() {
 	}, auditService)
 	deployService.SetDevCopies(devCopyService)
 	governanceService.SetDevCopies(devCopyService)
+	// Administrators' concerns (DEC-034): a dev copy's are its
+	// application's, and blocking ones refuse production deployments.
+	concernService := service.NewConcernService(postgres.NewAdminConcernRepo(pool), applicationRepo, ownerRepo,
+		admins, notificationService, auditService)
+	concernService.SetDevCopies(devCopyService)
+	deployService.SetConcerns(concernService)
 	// IT handoff (DEC-033): every production deployment that goes live is
 	// packed as one .tar for IT, which administrators and approvers download.
 	handoffService := service.NewHandoffService(service.HandoffDeps{
@@ -300,6 +306,7 @@ func main() {
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		Authenticator:      authenticator,
 		Admin:              adminHandler,
+		Concerns:           httpapi.NewConcernHandler(concernService),
 		Analytics:          httpapi.NewAnalyticsHandler(service.NewAnalyticsService(postgres.NewAnalyticsRepo(pool), admins, cfg.BackupLocation)),
 		Policy:             policyHandler,
 		Applications:       applicationHandler,

@@ -45,11 +45,14 @@ _WRONG_STATE_CODES = {
     "test_run_not_usable",
     "database_change_loses_data",
     "dev_data_not_copyable",
+    "invalid_concern_transition",
 }
 
 # A platform administrator suspended the application (DEC-030): only an
 # administrator can resume it, so it's policy, not a state to wait out.
-_POLICY_CODES = {"admin_hold"}
+# Likewise a blocking concern of an administrator's (DEC-034): production
+# is refused until it is fixed; the message lists the concerns.
+_POLICY_CODES = {"admin_hold", "blocked_by_admin_concern"}
 
 # Codes that genuinely are Section 8's narrower CONFLICT definition.
 _CONFLICT_CODES = {"build_in_flight", "deployment_in_flight", "name_taken", "in_flight"}
@@ -219,6 +222,21 @@ class PlatformClient:
     async def request_exception(self, application_id: str, kind: str, subject: str, reason: str) -> dict[str, Any]:
         return await self._request(
             "POST", f"/applications/{application_id}/exceptions", json={"kind": kind, "subject": subject, "reason": reason}
+        )
+
+    # --- Administrators' concerns (DEC-034) ---------------------------------
+
+    async def list_concerns(self, application_id: str, include_closed: bool) -> list[dict[str, Any]]:
+        params = {"all": "true"} if include_closed else None
+        data = await self._request("GET", f"/applications/{application_id}/concerns", params=params)
+        return data.get("concerns", [])
+
+    async def acknowledge_concern(self, application_id: str, concern_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/applications/{application_id}/concerns/{concern_id}/acknowledge")
+
+    async def mark_concern_fixed(self, application_id: str, concern_id: str, note: str) -> dict[str, Any]:
+        return await self._request(
+            "POST", f"/applications/{application_id}/concerns/{concern_id}/fixed", json={"note": note}
         )
 
     async def list_exceptions(self, application_id: str) -> list[dict[str, Any]]:

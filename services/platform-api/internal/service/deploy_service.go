@@ -84,6 +84,9 @@ type ResourceProvisioner interface {
 
 type DeploymentService struct {
 	devCopies     DevCopies
+	// concerns refuses production deployments while an administrator has
+	// a blocking concern about the application (DEC-034).
+	concerns BlockingConcerns
 	apps          ApplicationLifecycleRepository
 	owners        ApplicationOwnerRepository
 	builds        BuildRepository
@@ -141,6 +144,16 @@ type DevCopies interface {
 	// fromApplicationID's, backing up what it replaces first.
 	CopyData(ctx context.Context, fromApplicationID, toApplicationID, actorID string) error
 }
+
+// BlockingConcerns is an application's active blocking concerns, as an
+// error (domain.ErrBlockingConcerns), or nil.
+type BlockingConcerns interface {
+	BlockingFor(ctx context.Context, applicationID string) error
+}
+
+// SetConcerns refuses production deployments, and their approval, while
+// an administrator has a blocking concern about the application (DEC-034).
+func (s *DeploymentService) SetConcerns(c BlockingConcerns) { s.concerns = c }
 
 // SetDevCopies lets dev copies deploy without approval, and production
 // deployments take their data from them.
@@ -274,6 +287,13 @@ func (s *DeploymentService) InitiateDeploy(ctx context.Context, applicationID, r
 	}
 	if err := s.requireOwner(ctx, applicationID, requesterID); err != nil {
 		return domain.Deployment{}, err
+	}
+	// An administrator's blocking concern (DEC-034) stops production, never
+	// dev or a dev copy, so the fix can still be built and tried.
+	if environment == domain.EnvironmentProduction && !isDevCopy && s.concerns != nil {
+		if err := s.concerns.BlockingFor(ctx, applicationID); err != nil {
+			return domain.Deployment{}, err
+		}
 	}
 	// Checked before anything is created: an approver must have something
 	// to read, and a requester finds out now rather than after the scan.
@@ -464,6 +484,14 @@ func (s *DeploymentService) decide(ctx context.Context, deployment domain.Deploy
 			err = fmt.Errorf("approval decision recorded but audit trail failed to record: %w", auditErr)
 		}
 	}()
+
+	// A blocking concern raised while it waited stops the approval too;
+	// rejecting is always possible.
+	if approve && s.concerns != nil && deployment.Environment == domain.EnvironmentProduction {
+		if err := s.concerns.BlockingFor(ctx, deployment.ApplicationID); err != nil {
+			return domain.Deployment{}, err
+		}
+	}
 
 	decision := domain.ApprovalRejected
 	if approve {

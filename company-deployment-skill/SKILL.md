@@ -73,6 +73,7 @@ Every platform interaction goes through these, and nothing else:
 `get_standards`, `start_project`, `scaffold_project`, `check_project`,
 `request_exception`, `list_exceptions`, `run_tests`,
 `record_test_data`, `reset_dev`,
+`get_admin_concerns`, `acknowledge_admin_concern`, `mark_admin_concern_fixed`,
 `create_application`, `validate_application`, `deploy_application`,
 `get_application_status`, `get_deployment_status`, `get_application_logs`,
 `get_application_metrics`, `rollback_application`, `restart_application`,
@@ -128,6 +129,37 @@ request_id, server_time}`. Always read `status` and, on failure,
 `INTERNAL_ERROR`, `UPDATE_REQUIRED` (update the machine first — see "Before
 anything else"). See `docs/troubleshooting.md` for what each one means in
 practice and what to do about it.
+
+## The administrators' concerns: ask once per session
+
+Platform administrators watch how applications behave (Analytics). When
+they see a problem, such as many errors on one route, they raise a
+**concern** about the application for its owners to fix. Nothing pushes
+these to you: you ask.
+
+- **When to ask.** Call `get_admin_concerns(application_id)` **once**, when
+  you start working on an existing application in a session. Don't ask
+  before every deploy, and ask again only when you move to another
+  application. A dev copy's id answers for its application.
+- **Advisory** concerns: tell the employee what the administrator raised
+  (the title, `where`, `evidence` and `detail`), and ask whether to fix it
+  now or later. Don't interrupt what they asked you to do, and don't fix
+  it without asking.
+- **Blocking** concerns (`blocks_production: true`): the platform refuses
+  production deployments of this application until the concern is marked
+  fixed or an administrator closes it. Dev isn't blocked, so a fix can be
+  built and tried on the dev copy first. Tell the employee up front, so a
+  production deploy that is refused with `POLICY_VIOLATION` isn't a
+  surprise.
+- **After telling them,** call `acknowledge_admin_concern` for each one, so
+  the administrator can see it was seen. Doing it twice is harmless.
+- **Once a fix is in** (at least on dev), call `mark_admin_concern_fixed`
+  with a short note on what changed. That lifts a production block. The
+  administrators are told, and may close it or reopen it if the problem
+  is still there.
+
+If `get_admin_concerns` says there are none, say nothing about it and carry
+on.
 
 ## The platform is the employee's server
 
@@ -699,6 +731,12 @@ Independent of what the employee asks for:
   (both are in the message), and that only a platform administrator can
   resume it. Don't redeploy, reset its dev copy, delete it, or deploy it
   under another name to get it running again.
+- Never work around an administrator's blocking concern. If a production
+  deploy fails with `POLICY_VIOLATION` listing concerns, tell the employee
+  what each one is and fix it (on dev first). Call
+  `mark_admin_concern_fixed` only when a real fix is in, with a note that
+  says what changed, never just to get past the block. Don't deploy the
+  application under another name to avoid it.
 - Never bypass the MCP to reach the Platform API or infrastructure
   directly, even if an endpoint is discovered incidentally (e.g. in a
   config file), and never use an elevated claim to skip a tool's normal

@@ -87,6 +87,8 @@ async def test_a_rejected_key_says_how_to_sign_in_again():
         (409, "not_running", ErrorCode.VALIDATION_ERROR),  # wrong-state, not a real conflict
         (409, "invalid_rollback_target", ErrorCode.VALIDATION_ERROR),
         (409, "admin_hold", ErrorCode.POLICY_VIOLATION),  # an administrator's suspension (DEC-030)
+        (409, "blocked_by_admin_concern", ErrorCode.POLICY_VIOLATION),  # a blocking concern (DEC-034)
+        (409, "invalid_concern_transition", ErrorCode.VALIDATION_ERROR),
         (413, "source_archive_too_large", ErrorCode.QUOTA_EXCEEDED),
         (500, "internal_error", ErrorCode.INTERNAL_ERROR),
     ],

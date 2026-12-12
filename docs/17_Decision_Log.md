@@ -67,6 +67,7 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | DEC-031 | Security & Operations | HTTPS on the platform's address | Platform owner | Before Production Go-Live | **Decided (2026-10-30)** |
 | DEC-032 | Process & Governance | RESTful APIs, and state in the address | Platform owner | Before Production Go-Live | **Decided (2026-10-30)** |
 | DEC-033 | Process & Governance | Handing promoted applications to IT | Platform owner | Before Production Go-Live | **Decided (2026-11-16)** |
+| DEC-034 | Process & Governance | Administrators' concerns to the employee's AI | Platform owner | Before Production Go-Live | **Decided (2026-12-11)** |
 
 ---
 
@@ -431,6 +432,17 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | Decision Owner | Platform owner |
 | Status | **Decided (2026-11-16)** |
 | Resolution | **Chosen by the owner:** only the applications promoted to production are handed to IT, not every application. Each is handed over as a `.tar`. The platform makes it **by itself when a production deployment goes live** (and an administrator or approver can make it again); **administrators and approvers download it from the Portal** and give it to IT; the application's **settings travel by name only, never their values** (IT asks the owners). **Implementation choices, not separately decided:** the `.tar` holds the images as `docker save` (which keeps how they run; `docker export` of a container keeps only its files and none of its volumes, so it carries no database data), a dump of the database made the way backups are, the build's source with the Dockerfile the platform built each service with, and a `docker-compose.yml`, `.env.example`, proxy configuration and README to run it with Docker anywhere, laid out as on the platform (`/` the frontend, `/<service>/` the others). One package is kept per application, the newest; every download is audited. What IT does with it (Docker, another platform) is IT's choice. |
+| Target Phase | Before Production Go-Live |
+
+#### DEC-034 — Administrators' Concerns to the Employee's AI
+
+| Field | Detail |
+|---|---|
+| Topic | How an administrator tells an application's owners (and the AI they build with) what to fix |
+| Question | An administrator sees a problem in Analytics, such as many errors on one route. How does that reach the employee's AI, and can it hold a release back without slowing everyday development down? |
+| Decision Owner | Platform owner |
+| Status | **Decided (2026-12-11)** |
+| Resolution | **Chosen by the owner:** <br>**Pull, not push.** The AI asks with a dedicated MCP tool (`get_admin_concerns`); concerns aren't piggybacked on other tools' answers. <br>**Asked once per working session,** when the AI starts on an application, not before every deploy, so development isn't slowed down. <br>**Two severities:** *advisory* (the AI tells the employee, who decides when to fix it; it never interrupts the task at hand) and *blocking* (production deployments are refused until it is fixed or an administrator closes it). **Dev is never blocked.** <br>**Enforced by the platform, not the AI:** the production deploy itself is refused, with the concerns listed, so nothing depends on the AI remembering to ask. <br>**Implementation choices, not separately decided:** <br>• A concern goes open → acknowledged (the AI told the employee) → fixed (an owner says so, with a note, which lifts a block) → closed (an administrator agrees, or drops it). An administrator can reopen a fixed or closed one. <br>• A concern raised on a dev copy belongs to its application. <br>• An approval decided while a blocking concern is active is refused too; rejecting stays possible. <br>• The owners are notified when one is raised, closed or reopened, and the administrators when one is marked fixed. |
 | Target Phase | Before Production Go-Live |
 
 ---

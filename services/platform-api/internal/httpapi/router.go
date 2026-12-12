@@ -13,6 +13,8 @@ type RouterConfig struct {
 	Applications  *ApplicationHandler
 	Admin         *AdminHandler
 	Analytics     *AnalyticsHandler
+	// Concerns: administrators' concerns about applications (DEC-034).
+	Concerns *ConcernHandler
 	Policy        *PolicyHandler
 	Departments   *DepartmentHandler
 	Validation    *ValidationHandler
@@ -100,6 +102,12 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			r.Get("/overview", cfg.Admin.Overview)
 			r.Post("/applications/{id}/suspend", cfg.Admin.Suspend)
 			r.Post("/applications/{id}/resume", cfg.Admin.Resume)
+			if cfg.Concerns != nil {
+				r.Post("/applications/{id}/concerns", cfg.Concerns.Raise)
+				r.Get("/concerns", cfg.Concerns.All)
+				r.Post("/concerns/{concernId}/close", cfg.Concerns.Close)
+				r.Post("/concerns/{concernId}/reopen", cfg.Concerns.Reopen)
+			}
 			if cfg.Analytics != nil {
 				r.Get("/analytics/traffic", cfg.Analytics.Traffic)
 				r.Get("/analytics/resources", cfg.Analytics.Resources)
@@ -151,6 +159,11 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		r.Get("/{id}/metrics", cfg.Metrics.Query)
 		if cfg.Alerts != nil {
 			r.Get("/{id}/alerts", cfg.Alerts.ForApplication)
+		}
+		if cfg.Concerns != nil {
+			r.Get("/{id}/concerns", cfg.Concerns.ForApplication)
+			r.Post("/{id}/concerns/{concernId}/acknowledge", cfg.Concerns.Acknowledge)
+			r.Post("/{id}/concerns/{concernId}/fixed", cfg.Concerns.Fixed)
 		}
 		if cfg.DevCopies != nil {
 			r.Post("/{id}/dev", cfg.DevCopies.Deploy)

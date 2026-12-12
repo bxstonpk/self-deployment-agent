@@ -187,6 +187,22 @@ always `null` during manual verification, even though the underlying
 Restart, which bumps it without changing `completed_at`). Fixed by adding
 the field to the response DTO.
 
+### Administrators' concerns (DEC-034)
+
+`get_admin_concerns(application_id, include_closed=False)`,
+`acknowledge_admin_concern(application_id, concern_id)` and
+`mark_admin_concern_fixed(application_id, concern_id, note)` call
+`/applications/{id}/concerns…` (`tools/concerns.py`).
+
+- **What `get_admin_concerns` returns:** the concerns, a summary (active,
+  blocking, unacknowledged), `production_blocked`, and `how_to_use`, which
+  tells the AI what to do with each severity. The skill says to call it
+  once per session on an application.
+- **Error mapping:**
+  - `blocked_by_admin_concern`, a production deploy refused for a blocking
+    concern, maps to `POLICY_VIOLATION`;
+  - `invalid_concern_transition` maps to `VALIDATION_ERROR`.
+
 ## How it works
 
 - **`config.py`** — env-var-only configuration, fail-fast at startup:
@@ -627,6 +643,11 @@ gateway (not the API's own port).
 `scripts/verify_test_runs.py` covers `run_tests` and the tested deploy the
 same way; results in `platform-api/README.md`'s "How tests run on the
 platform".
+
+`scripts/verify_admin_concerns.py` covers `get_admin_concerns`,
+`acknowledge_admin_concern` and `mark_admin_concern_fixed` (DEC-034) the
+same way. What it checks and the results are in `platform-api/README.md`'s
+"How an administrator's concerns work".
 
 `scripts/verify_governance.py` covers the governance tools the same way,
 through real stdio against a real stack; what it checks and the results
