@@ -19,6 +19,8 @@ import { Approvals } from "./pages/Approvals";
 import { Handoffs } from "./pages/Handoffs";
 // Loaded when opened: it carries the markdown renderer and the signing code,
 // which nobody else needs.
+// Lazy: it carries ECharts, which nobody else needs.
+const Analytics = lazy(() => import("./pages/Analytics").then((m) => ({ default: m.Analytics })));
 const ApprovalDetail = lazy(() => import("./pages/ApprovalDetail").then((m) => ({ default: m.ApprovalDetail })));
 import "./App.css";
 
@@ -152,9 +154,9 @@ function Layout({ children }: { children: React.ReactNode }) {
             </NavLink>
           )}
           {isAdmin && (
-            <NavLink to="/dashboard" className="nav-link">
+            <NavLink to="/analytics" className="nav-link">
               <NavIcon d={ICONS.dashboard} />
-              <span>Dashboard</span>
+              <span>Analytics</span>
             </NavLink>
           )}
           {isAdmin && (
@@ -284,6 +286,16 @@ function App() {
           element={
             <RequireIdentity>
               <Standards />
+            </RequireIdentity>
+          }
+        />
+        <Route
+          path="/analytics"
+          element={
+            <RequireIdentity>
+              <Suspense fallback={<p className="hint">Loading…</p>}>
+                <Analytics />
+              </Suspense>
             </RequireIdentity>
           }
         />

@@ -1926,3 +1926,100 @@ form textarea {
     position: static;
   }
 }
+
+/* ───────────────────────── Analytics ───────────────────────── */
+
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.analytics-ranges,
+.analytics-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.analytics-ranges button,
+.analytics-toggle button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 12px;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.analytics-ranges button + button,
+.analytics-toggle button + button {
+  border-left: 1px solid var(--border);
+}
+
+.analytics-ranges button.selected,
+.analytics-toggle button.selected {
+  background: var(--blue-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.analytics-custom {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.analytics-body {
+  transition: opacity 120ms;
+}
+
+/* Refetch keeps the frame: the previous answer stays, faded, until the
+   new one arrives. */
+.analytics-body.refetching {
+  opacity: 0.55;
+}
+
+.analytics-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.analytics-bad {
+  color: var(--danger);
+}
+
+.analytics-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.analytics-card-head h2 {
+  margin: 0;
+}
+
+.analytics-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--space-4);
+}
+
+.analytics-pair > .card {
+  margin-bottom: var(--space-4);
+}
+
+.echart {
+  width: 100%;
+}
+
+.echart-dimmed {
+  opacity: 0.55;
+}
