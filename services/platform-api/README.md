@@ -1643,7 +1643,8 @@ The policy the platform owner decided on 2026-10-23:
   `BACKUP_TIMEZONE`.
 - **Retention:** once a new full backup **succeeds**, every older backup of
   that database is deleted, file and all. A failed Sunday therefore never
-  leaves a database without a backup.
+  leaves a database without a backup. Failed backups in the old set are
+  retired with it: their records are kept, marked `deleted`.
 - **Opting out:** an application can declare `database: backup: none`.
   Validation rejects any other value than `weekly` or `none`, and
   rejects `backup` without a `database.type`.
@@ -1712,6 +1713,13 @@ written from a client on each application's private network. Results:
   and restoring the full the earlier ones. Each restore made a
   pre-restore backup first.
 - A new full deleted the previous set, records and files.
+- A failed differential (no base) planted in the old set was retired with
+  it (since migration 0034).
+  - Before 0034, marking such a row `deleted` broke the table's check
+    (23514), so it stayed for good and the error came back every week.
+  - That was seen on the LAN host, with two failed differentials from
+    2026-10-28 and 2026-11-16, and reproduced on the local database before
+    the fix.
 - `backup: monthly` failed validation, and a `backup: none` application
   was skipped by the scheduler.
 - Deleting each application deleted its backups.
