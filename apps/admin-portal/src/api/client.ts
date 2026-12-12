@@ -959,3 +959,88 @@ export function getAnalyticsErrors(identity: Identity, f: AnalyticsFilters): Pro
 export function getAnalyticsHeatmap(identity: Identity, f: AnalyticsFilters, metric: HeatmapMetric): Promise<AnalyticsHeatmap> {
   return request(identity, "GET", analyticsPath("heatmap", f, { metric }));
 }
+
+// --- Administrators' concerns (DEC-034) ------------------------------------
+// An administrator raises a concern on an application; its owners (or their
+// AI, through the MCP's get_admin_concerns) acknowledge it and mark it fixed;
+// the administrator closes or reopens it. A blocking one that is still open
+// or acknowledged makes the Platform API refuse production deployments.
+
+export type ConcernSeverity = "advisory" | "blocking";
+export type ConcernStatus = "open" | "acknowledged" | "fixed" | "closed";
+
+export interface AdminConcern {
+  id: string;
+  application_id: string;
+  application_name: string;
+  severity: ConcernSeverity;
+  status: ConcernStatus;
+  blocks_production: boolean;
+  title: string;
+  detail: string;
+  where: string;
+  environment: "" | "dev" | "production";
+  service: string;
+  method: string;
+  route: string;
+  evidence: string;
+  raised_by_email: string;
+  raised_at: string;
+  acknowledged_by_email?: string;
+  acknowledged_at?: string;
+  fixed_by_email?: string;
+  fixed_at?: string;
+  fix_note?: string;
+  closed_by_email?: string;
+  closed_at?: string;
+  close_note?: string;
+  updated_at: string;
+}
+
+export interface NewConcern {
+  severity: ConcernSeverity;
+  title: string;
+  detail?: string;
+  environment?: "" | "dev" | "production";
+  service?: string;
+  method?: string;
+  route?: string;
+  evidence?: string;
+}
+
+export function listApplicationConcerns(
+  identity: Identity,
+  applicationId: string,
+  all = false,
+): Promise<{ concerns: AdminConcern[] }> {
+  return request(identity, "GET", `/applications/${applicationId}/concerns${all ? "?all=true" : ""}`);
+}
+
+export function acknowledgeConcern(identity: Identity, applicationId: string, concernId: string): Promise<AdminConcern> {
+  return request(identity, "POST", `/applications/${applicationId}/concerns/${concernId}/acknowledge`);
+}
+
+export function markConcernFixed(
+  identity: Identity,
+  applicationId: string,
+  concernId: string,
+  note: string,
+): Promise<AdminConcern> {
+  return request(identity, "POST", `/applications/${applicationId}/concerns/${concernId}/fixed`, { json: { note } });
+}
+
+export function raiseConcern(identity: Identity, applicationId: string, input: NewConcern): Promise<AdminConcern> {
+  return request(identity, "POST", `/admin/applications/${applicationId}/concerns`, { json: input });
+}
+
+export function listAllConcerns(identity: Identity, status: "" | ConcernStatus = ""): Promise<{ concerns: AdminConcern[] }> {
+  return request(identity, "GET", `/admin/concerns${status ? `?status=${status}` : ""}`);
+}
+
+export function closeConcern(identity: Identity, concernId: string, note: string): Promise<AdminConcern> {
+  return request(identity, "POST", `/admin/concerns/${concernId}/close`, { json: { note } });
+}
+
+export function reopenConcern(identity: Identity, concernId: string, note: string): Promise<AdminConcern> {
+  return request(identity, "POST", `/admin/concerns/${concernId}/reopen`, { json: { note } });
+}

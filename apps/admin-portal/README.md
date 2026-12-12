@@ -922,3 +922,72 @@ gone fails. The first local run hit this on a test application whose
 database had been removed outside the platform: the hold stays, and the
 failure is in the audit log. This is the existing resume path, unchanged
 here.
+
+### Administrators' concerns (DEC-034), verified for real
+
+What an administrator asks an application's owners to fix. The API, the
+production gate and the MCP's `get_admin_concerns` are described in
+`services/platform-api/README.md`. These are the screens:
+
+- **On each application's page**, the card **Administrators' concerns**
+  is at the top:
+  - **The list:** the active concerns (open or acknowledged), each with
+    its severity, status, where it is, the detail, the evidence, and who
+    did what and when. **Show fixed and closed** adds the rest.
+  - **The block:** while a blocking concern is active, a banner says
+    production deployments are blocked.
+  - **The owners' buttons:** **Acknowledge** and **Mark fixed…**, which
+    asks for a required note.
+  - **An administrator's buttons:** **Raise a concern…**, **Close…** and
+    **Reopen…**, each with an optional note. An administrator who doesn't
+    own the application doesn't get the owners' buttons; the API refuses
+    them anyway.
+  - **Who sees the card:** owners always; someone else only if the API
+    lets them read the concerns (it answers 403/404 otherwise and the card
+    stays hidden).
+  - **Dev copies:** a dev copy's page shows its application's concerns.
+- **Concerns** (`/concerns`, administrators only, in the menu):
+  - **The list:** every application's concerns, filtered to active, open,
+    acknowledged, **fixed, waiting for you**, closed or all, with counts of
+    those blocking production and those marked fixed.
+  - **What you can do there:** close and reopen.
+  - **The name is reserved:** `concerns` is added to the reserved
+    application names and to the gateway's Portal paths.
+- **From Analytics:** each row of **Errors → Where** has **Raise…**. It
+  opens the same form, filled in from the route:
+  - the title, e.g. "7 server errors on POST /api/orders/:id";
+  - environment, service, method and route;
+  - the evidence: counts, the window and the last error.
+  
+  The administrator picks the severity and edits before raising.
+
+**Verified:**
+- Unit tests:
+  - `src/components/ConcernsCard.test.tsx`:
+    - an owner acknowledges and marks fixed with a required note, and the
+      block banner goes;
+    - an administrator raises one and closes one, but gets no owner
+      buttons;
+    - a stranger sees nothing.
+  - `src/pages/Concerns.test.tsx`: the active filter and counts, the
+    fixed filter, reopen with a note, and a non-administrator.
+  - `src/pages/Analytics.test.tsx`: Raise… on an error route posts the
+    filled-in route and the chosen severity.
+- Driven in Chromium (Playwright) through the local gateway (port 8098),
+  with a throwaway administrator and owner. All 14 checks passed:
+  - the administrator raised a blocking concern on the application page,
+    in Thai, with the route typed as `post` and `orders/:id`; it showed as
+    `POST /api/orders/:id (production)` with the block banner;
+  - `/concerns` was served by the gateway, listed it, and was in the
+    administrator's menu, not the owner's;
+  - the owner saw it, and the raise in the application's audit log;
+  - the owner acknowledged it, then marked it fixed with a Thai note, and
+    the block banner went;
+  - the administrator found it under Fixed, closed it with a note, and
+    then found it under Closed.
+
+  The audit trail then had `concern.raise`, `.acknowledge`, `.fixed` and
+  `.close`.
+
+**Not verified:** Raise… from Analytics was not driven in a browser. It
+needs real failing requests in the window; the unit test covers it.

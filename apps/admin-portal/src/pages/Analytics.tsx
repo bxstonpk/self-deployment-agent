@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useIdentity } from "../context/IdentityContext";
 import {
@@ -9,6 +9,7 @@ import {
   getAnalyticsResources,
   getAnalyticsTraffic,
   type AdminOverview,
+  type AnalyticsErrorRoute,
   type AnalyticsErrors,
   type AnalyticsFilters,
   type AnalyticsFlow,
@@ -17,9 +18,11 @@ import {
   type AnalyticsResources,
   type AnalyticsTraffic,
   type HeatmapMetric,
+  type NewConcern,
 } from "../api/client";
 import { ApiError } from "../api/types";
 import { EChart, type EChartOption } from "../components/EChart";
+import { RaiseConcernForm } from "../components/RaiseConcernForm";
 import { formatBytes } from "../format";
 import { HISTORY_REFRESH_MS, rangeWindow, type RangeKey } from "../analyticsRange";
 
@@ -135,6 +138,23 @@ function byBucket<T extends { at: string }>(points: T[]): Map<number, T> {
   return new Map(points.map((p) => [Date.parse(p.at), p]));
 }
 
+// A concern filled in from an error route; the administrator edits it.
+function concernFromRoute(r: AnalyticsErrorRoute, f: AnalyticsFilters | null): Partial<NewConcern> {
+  const failures = r.server_errors > 0 ? `${fmtNum(r.server_errors)} server errors` : `${fmtNum(r.client_errors)} refused requests`;
+  const when = f?.from && f.to ? ` between ${new Date(f.from).toLocaleString()} and ${new Date(f.to).toLocaleString()}` : "";
+  return {
+    severity: "advisory",
+    title: `${failures} on ${r.method} /${r.service}${r.route}`,
+    environment: r.environment === "dev" || r.environment === "production" ? r.environment : "",
+    service: r.service,
+    method: r.method,
+    route: r.route,
+    evidence:
+      `${fmtNum(r.server_errors)} 5xx and ${fmtNum(r.client_errors)} 4xx of ${fmtNum(r.hits)} requests${when}; ` +
+      `last ${r.last_status} at ${new Date(r.last_error_at).toLocaleString()}.`,
+  };
+}
+
 export function Analytics() {
   const { identity } = useIdentity();
   const [range, setRange] = useState<RangeKey>("24h");
@@ -157,6 +177,10 @@ export function Analytics() {
   const [forbidden, setForbidden] = useState(false);
   const [showTables, setShowTables] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // An administrator raising a concern from an error route (DEC-034): the
+  // row being raised, and the rows already raised this visit.
+  const [raisingFor, setRaisingFor] = useState<string | null>(null);
+  const [raisedFor, setRaisedFor] = useState<Record<string, string>>({});
   // A refresh the page made by itself redraws in place, without dimming.
   const quietRef = useRef(false);
 
@@ -562,11 +586,15 @@ export function Analytics() {
                       <th className="numeric">4xx</th>
                       <th className="numeric">Requests</th>
                       <th>Last error</th>
+                      <th>Concern</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(errors?.routes ?? []).slice(0, 20).map((r) => (
-                      <tr key={`${r.application_id}-${r.environment}-${r.service}-${r.method}-${r.route}`}>
+                    {(errors?.routes ?? []).slice(0, 20).map((r) => {
+                      const key = `${r.application_id}-${r.environment}-${r.service}-${r.method}-${r.route}`;
+                      return (
+                      <Fragment key={key}>
+                      <tr>
                         <td>
                           <Link to={`/applications/${r.application_id}`}>{r.name}</Link>
                           {r.environment === "dev" ? " (dev)" : ""}
@@ -576,8 +604,40 @@ export function Analytics() {
                         <td className="numeric">{fmtNum(r.client_errors)}</td>
                         <td className="numeric">{fmtNum(r.hits)}</td>
                         <td>{r.last_status} · {new Date(r.last_error_at).toLocaleString()}</td>
+                        <td>
+                          {raisedFor[key] ? (
+                            <Link to={`/applications/${raisedFor[key]}`}>Concern raised</Link>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Raise a concern about ${r.method} /${r.service}${r.route} on ${r.name}`}
+                              onClick={() => setRaisingFor(raisingFor === key ? null : key)}
+                            >
+                              Raise…
+                            </button>
+                          )}
+                        </td>
                       </tr>
-                    ))}
+                      {raisingFor === key && identity && (
+                        <tr>
+                          <td colSpan={7}>
+                            <RaiseConcernForm
+                              identity={identity}
+                              applicationId={r.application_id}
+                              applicationName={r.name}
+                              initial={concernFromRoute(r, filters)}
+                              onRaised={(c) => {
+                                setRaisingFor(null);
+                                setRaisedFor((m) => ({ ...m, [key]: c.application_id }));
+                              }}
+                              onCancel={() => setRaisingFor(null)}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -113,6 +113,43 @@ describe("Analytics", () => {
     expect(screen.getAllByRole("link", { name: "packing" }).length).toBeGreaterThanOrEqual(2);
   });
 
+  it("raises a concern from a failing route, filled in from it", async () => {
+    const posted: { url: string; body: Record<string, string> }[] = [];
+    const base = routeFetch();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: RequestInfo | URL, options?: RequestInit) => {
+        if (options?.method === "POST") {
+          const body = JSON.parse(String(options.body));
+          posted.push({ url: String(url), body });
+          return Promise.resolve(jsonResponse({ id: "c1", application_id: "a1", ...body }, 201));
+        }
+        return base(url);
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+
+    await user.click(await screen.findByRole("button", { name: "Raise a concern about POST /api/orders/:id on packing" }));
+    const form = screen.getByRole("form", { name: "Raise a concern on packing" });
+    expect(within(form).getByLabelText("Title")).toHaveValue("7 server errors on POST /api/orders/:id");
+    expect(within(form).getByLabelText("Route")).toHaveValue("/orders/:id");
+    expect((within(form).getByLabelText("Evidence") as HTMLTextAreaElement).value).toMatch(/^7 5xx and 0 4xx of 30 requests between .*; last 500 at /);
+    await user.click(within(form).getByLabelText(/^Blocking/));
+    await user.click(within(form).getByRole("button", { name: "Raise concern" }));
+
+    expect(await screen.findByRole("link", { name: "Concern raised" })).toHaveAttribute("href", "/applications/a1");
+    expect(posted).toHaveLength(1);
+    expect(posted[0].url).toMatch(/\/admin\/applications\/a1\/concerns$/);
+    expect(posted[0].body).toMatchObject({
+      severity: "blocking",
+      environment: "production",
+      service: "api",
+      method: "POST",
+      route: "/orders/:id",
+    });
+  });
+
   it("asks every endpoint for the same window and filters, and fills the gaps in a series", async () => {
     const fetchMock = routeFetch();
     vi.stubGlobal("fetch", fetchMock);
