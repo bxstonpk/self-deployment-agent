@@ -90,8 +90,8 @@ type Config struct {
 
 	// Analytics history retention, per tier: raw container and host
 	// readings, their per-minute roll-ups, and the proxy's requests.
-	// Per-hour roll-ups are always kept. Zero (the default) keeps a tier
-	// forever: NFR-032's durations are TBD, so the platform doesn't pick.
+	// Per-hour roll-ups are always kept. DEC-035 (NFR-032): raw 14 days,
+	// per-minute 180, requests 90 unless set; zero keeps a tier forever.
 	MetricsRawRetention    time.Duration
 	MetricsMinuteRetention time.Duration
 	RequestEventRetention  time.Duration
@@ -218,15 +218,15 @@ func Load() (Config, error) {
 	if err != nil || logRetentionDays < 0 {
 		return Config{}, fmt.Errorf("LOG_RETENTION_DAYS must be a whole number of days (0 keeps logs forever)")
 	}
-	rawRetention, err := getEnvRetentionDays("METRICS_RAW_RETENTION_DAYS")
+	rawRetention, err := getEnvRetentionDays("METRICS_RAW_RETENTION_DAYS", "14")
 	if err != nil {
 		return Config{}, err
 	}
-	minuteRetention, err := getEnvRetentionDays("METRICS_MINUTE_RETENTION_DAYS")
+	minuteRetention, err := getEnvRetentionDays("METRICS_MINUTE_RETENTION_DAYS", "180")
 	if err != nil {
 		return Config{}, err
 	}
-	requestRetention, err := getEnvRetentionDays("REQUEST_EVENT_RETENTION_DAYS")
+	requestRetention, err := getEnvRetentionDays("REQUEST_EVENT_RETENTION_DAYS", "90")
 	if err != nil {
 		return Config{}, err
 	}
@@ -446,10 +446,10 @@ func getEnvSeconds(key string, fallbackSeconds int) (time.Duration, error) {
 	return time.Duration(n) * time.Second, nil
 }
 
-// getEnvRetentionDays reads a retention period in whole days; empty or 0
-// keeps forever.
-func getEnvRetentionDays(key string) (time.Duration, error) {
-	days, err := strconv.Atoi(getEnv(key, "0"))
+// getEnvRetentionDays reads a retention period in whole days, def when
+// unset (DEC-035's values); 0 keeps forever.
+func getEnvRetentionDays(key, def string) (time.Duration, error) {
+	days, err := strconv.Atoi(getEnv(key, def))
 	if err != nil || days < 0 {
 		return 0, fmt.Errorf("%s must be a whole number of days (0 keeps forever)", key)
 	}

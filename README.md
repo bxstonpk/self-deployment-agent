@@ -189,7 +189,6 @@ Unit tests: `go test ./...` (platform-api), `pytest` (mcp-server), and
 **Open**:
 - **No external alert channel.** Alerts and notifications are in-app only:
   no e-mail, Slack, Teams or LINE until one is chosen (`DEC-018`).
-- **Metrics are kept forever:** their retention (`NFR-032`) is undecided.
 - **No rotation of the encryption key.** There is no re-encryption tool,
   so changing the key makes stored secrets and backups unreadable. Root on
   the running host can read the unsealed key.
