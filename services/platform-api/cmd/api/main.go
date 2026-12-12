@@ -283,6 +283,8 @@ func main() {
 		return domain.HostSample{SampledAt: p.At, CPUPercent: p.CPUPercent, MemoryUsed: p.MemoryUsed,
 			MemoryTotal: p.MemoryTotal, Load1: hostSampler.Status().Load1}, true
 	})
+	applicationHandler := httpapi.NewApplicationHandler(applicationService)
+	applicationHandler.SetHolds(lifecycleService.HoldOf)
 	adminHandler := httpapi.NewAdminHandler(adminService, cfg.PublicBaseURL)
 	adminHandler.SetLifecycle(lifecycleService)
 
@@ -300,7 +302,7 @@ func main() {
 		Admin:              adminHandler,
 		Analytics:          httpapi.NewAnalyticsHandler(service.NewAnalyticsService(postgres.NewAnalyticsRepo(pool), admins, cfg.BackupLocation)),
 		Policy:             policyHandler,
-		Applications:       httpapi.NewApplicationHandler(applicationService),
+		Applications:       applicationHandler,
 		Departments:        httpapi.NewDepartmentHandler(departmentRepo),
 		Validation:         httpapi.NewValidationHandler(validationService),
 		Stacks:             httpapi.NewStackHandler(stackRepo),

@@ -47,6 +47,8 @@ export interface Application {
   created_at: string;
   updated_at: string;
   validated_at?: string;
+  // An administrator's suspension (DEC-030); only on GET /applications/{id}.
+  hold?: { reason: string; held_by_email: string; held_at: string } | null;
 }
 
 // --- Ownership (Module E) ---

@@ -8,6 +8,7 @@ import {
   deployApplication,
   deploymentHistory,
   getApplication,
+  getMe,
   getLogs,
   getMetrics,
   getPendingOwnershipTransfer,
@@ -31,6 +32,7 @@ import {
   validateApplication,
 } from "../api/client";
 import { ApiError } from "../api/types";
+import { AdminHoldControl } from "../components/AdminHoldControl";
 import type {
   Application,
   ApplicationOwner,
@@ -150,6 +152,20 @@ export function ApplicationDetail() {
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [metricsBusy, setMetricsBusy] = useState(false);
   const [metricsRange, setMetricsRange] = useState<MetricsRange>("1h");
+  // Whether to offer an administrator's Suspend/Resume. Only a hint: the
+  // Platform API refuses anyone else.
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    if (!identity) return;
+    let cancelled = false;
+    getMe(identity)
+      .then((me) => !cancelled && setIsAdmin(me.is_admin))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [identity]);
 
   const refresh = useCallback(async () => {
     if (!identity || !id) return;
@@ -431,7 +447,9 @@ export function ApplicationDetail() {
   const canSuspend = app.lifecycle_status === "running";
   const canResume = app.lifecycle_status === "suspended";
   const canRestart = app.lifecycle_status === "running";
-  const canArchive = app.lifecycle_status === "running" || app.lifecycle_status === "suspended";
+  // An administrator's hold (DEC-030) keeps its owners from resuming,
+  // archiving or deleting it; the server refuses them anyway.
+  const canArchive = !app.hold && (app.lifecycle_status === "running" || app.lifecycle_status === "suspended");
   // Two routes into Deleted, mirroring lifecycle_service.go's Delete:
   // FR-050's own (archived or suspended), and straight from a state that
   // never went live — but only while nothing is actually serving or in
@@ -447,7 +465,8 @@ export function ApplicationDetail() {
     app.lifecycle_status === "build" ||
     app.lifecycle_status === "failed";
   const canDelete =
-    app.lifecycle_status === "archived" || app.lifecycle_status === "suspended" || (neverWentLive && !somethingLive);
+    !app.hold &&
+    (app.lifecycle_status === "archived" || app.lifecycle_status === "suspended" || (neverWentLive && !somethingLive));
   const canDeploy = app.lifecycle_status === "running" || app.lifecycle_status === "build" || app.lifecycle_status === "failed";
   const canValidate = app.lifecycle_status === "draft";
   const canBuild = app.lifecycle_status === "validated" || app.lifecycle_status === "running" || app.lifecycle_status === "failed";
@@ -600,11 +619,20 @@ export function ApplicationDetail() {
 
       <section className="card">
         <h2>Lifecycle actions</h2>
+        {app.hold && (
+          <div className="error-banner" role="status">
+            Suspended by a platform administrator ({app.hold.held_by_email}, {new Date(app.hold.held_at).toLocaleString()}):{" "}
+            {app.hold.reason}. Only an administrator can resume it; until then it can't be resumed, archived or deleted.
+          </div>
+        )}
         <div className="action-row">
           <button disabled={busy !== null || !canSuspend} onClick={() => runAction("suspend", () => suspendApplication(identity, id), "Suspended.")}>
             Suspend
           </button>
-          <button disabled={busy !== null || !canResume} onClick={() => runAction("resume", () => resumeApplication(identity, id), "Resumed.")}>
+          <button
+            disabled={busy !== null || !canResume || !!app.hold}
+            title={app.hold ? "Suspended by an administrator: only an administrator can resume it" : undefined}
+            onClick={() => runAction("resume", () => resumeApplication(identity, id), "Resumed.")}>
             Resume
           </button>
           <button disabled={busy !== null || !canRestart} onClick={() => runAction("restart", () => restartApplication(identity, id), "Restarted.")}>
@@ -632,6 +660,7 @@ export function ApplicationDetail() {
             Delete
           </button>
         </div>
+        {isAdmin && <AdminHoldControl app={app} identity={identity} onChanged={() => void refresh()} />}
       </section>
 
       <section className="card">
