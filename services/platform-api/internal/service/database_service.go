@@ -101,6 +101,8 @@ type DatabaseService struct {
 	secrets DatabaseSecretStore
 	// sleep: databases stop when their application does (database_sleep.go).
 	sleep *databaseSleep
+	// orphans: database containers no record names (database_orphans.go).
+	orphans *databaseOrphans
 }
 
 func NewDatabaseService(repo ProvisionedDatabaseRepository, runtime DatabaseRuntime, secrets DatabaseSecretStore) *DatabaseService {

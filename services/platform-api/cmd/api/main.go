@@ -106,6 +106,7 @@ func main() {
 	// Databases sleep when their application does, and wake when it's needed
 	// (the platform owner, 2026-10-24).
 	databaseService.SetSleeper(runtime, applicationRepo, cfg.ScaleToZeroIdleTimeout)
+	databaseService.SetOrphanSweep(runtime, databaseRepo, nil)
 	// FR-063's at-rest half for databases provisioned before Module O
 	// existed, whose passwords were stored in plaintext. Fatal on failure:
 	// starting anyway would leave them there.
@@ -359,6 +360,16 @@ func main() {
 			log.Printf("orphan containers: removed %d whose deployment is no longer live", n)
 		}
 		runEvery(ctx, "orphan containers", time.Minute, scaleService.SweepOrphans, "removed %d whose deployment is no longer live")
+	}()
+	// Database containers no live record names (a restart mid-provisioning,
+	// a failed removal): once at start, then every 10 minutes.
+	go func() {
+		if n, err := databaseService.SweepOrphans(ctx); err != nil {
+			log.Printf("orphan databases: %v", err)
+		} else if n > 0 {
+			log.Printf("orphan databases: removed %d no live database record names", n)
+		}
+		runEvery(ctx, "orphan databases", 10*time.Minute, databaseService.SweepOrphans, "removed %d no live database record names")
 	}()
 	go runMetricsSampler(ctx, metricsService, cfg.MetricsSampleInterval)
 	go runHostSampler(ctx, hostSampler, 5*time.Second)
