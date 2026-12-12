@@ -787,8 +787,11 @@ case is many errors on one route, seen in Analytics.
   against a blocking concern. Its mapping to `POLICY_VIOLATION` is
   covered by a unit test.
 - **Dev copies:** a concern raised on a dev copy is unit-tested only.
-- **No Portal screens yet.** Raising and closing concerns from the Admin
-  Portal is the next PR; until then, administrators use the API.
+- **The Portal screens** are described, with what was verified, in
+  `apps/admin-portal/README.md` ("Administrators' concerns"):
+  - the application page;
+  - `/concerns`;
+  - Raise… from Analytics' error routes.
 
 ## How Rollback works (Module V)
 

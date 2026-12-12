@@ -2023,3 +2023,107 @@ form textarea {
 .echart-dimmed {
   opacity: 0.55;
 }
+
+/* Administrators' concerns (DEC-034). */
+.concern-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.concern-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  background: var(--surface);
+}
+
+.concern-item.concern-blocking {
+  border-left: 4px solid var(--danger);
+}
+
+.concern-item p {
+  margin: var(--space-2) 0;
+}
+
+.concern-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.concern-detail {
+  white-space: pre-wrap;
+}
+
+.concern-trail {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-2) 0;
+}
+
+.concern-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.concern-note input {
+  flex: 1 1 240px;
+  margin-top: 0;
+}
+
+.concern-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.concern-severity {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.concern-severity label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-weight: normal;
+}
+
+.concern-severity input {
+  width: auto;
+  margin: 0;
+}
+
+.concern-where {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-2);
+}
+
+.inline-check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: normal;
+}
+
+.inline-check input {
+  width: auto;
+  margin: 0;
+}

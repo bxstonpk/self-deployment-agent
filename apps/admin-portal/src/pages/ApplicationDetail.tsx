@@ -52,6 +52,7 @@ import { useIdentity } from "../context/IdentityContext";
 import { StatusBadge } from "../components/StatusBadge";
 import { BackupsSection } from "../components/BackupsSection";
 import { DevCopyCard } from "../components/DevCopyCard";
+import { ConcernsCard } from "../components/ConcernsCard";
 import { SourceHistoryCard } from "../components/SourceHistoryCard";
 import { AlertsBanner } from "../components/AlertsBanner";
 
@@ -155,12 +156,18 @@ export function ApplicationDetail() {
   // Whether to offer an administrator's Suspend/Resume. Only a hint: the
   // Platform API refuses anyone else.
   const [isAdmin, setIsAdmin] = useState(false);
+  // Who is looking, to offer the owners' answers to a concern.
+  const [myUserId, setMyUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!identity) return;
     let cancelled = false;
     getMe(identity)
-      .then((me) => !cancelled && setIsAdmin(me.is_admin))
+      .then((me) => {
+        if (cancelled) return;
+        setIsAdmin(me.is_admin);
+        setMyUserId(me.user.id);
+      })
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -483,6 +490,14 @@ export function ApplicationDetail() {
       {message && <div className={message.kind === "error" ? "error-banner" : "info-banner"}>{message.text}</div>}
 
       {identity && <AlertsBanner identity={identity} applicationId={app.id} />}
+
+      <ConcernsCard
+        identity={identity}
+        applicationId={app.id}
+        applicationName={app.name}
+        isAdmin={isAdmin}
+        isOwner={myUserId !== null && owners.some((o) => o.user_id === myUserId && o.status === "active")}
+      />
 
       <section className="card">
         <h2>Overview</h2>

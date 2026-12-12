@@ -16,6 +16,7 @@ import { Departments } from "./pages/Departments";
 import { Standards } from "./pages/Standards";
 import { Approvals } from "./pages/Approvals";
 import { Handoffs } from "./pages/Handoffs";
+import { Concerns } from "./pages/Concerns";
 // Loaded when opened: it carries the markdown renderer and the signing code,
 // which nobody else needs.
 // Lazy: it carries ECharts, which nobody else needs.
@@ -159,6 +160,12 @@ function Layout({ children }: { children: React.ReactNode }) {
             </NavLink>
           )}
           {isAdmin && (
+            <NavLink to="/concerns" className="nav-link">
+              <NavIcon d={ICONS.concerns} />
+              <span>Concerns</span>
+            </NavLink>
+          )}
+          {isAdmin && (
             <NavLink to="/standards" className="nav-link">
               <NavIcon d={ICONS.standards} />
               <span>Standards</span>
@@ -230,6 +237,7 @@ const ICONS = {
   auditLog: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8",
   accessKeys: "M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM12 11v10M12 17h3M12 20h2",
   handoff: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
+  concerns: "M4 22V4M4 4h13l-2 4 2 4H4",
 };
 
 function NavIcon({ d }: { d: string }) {
@@ -295,6 +303,14 @@ function App() {
               <Suspense fallback={<p className="hint">Loading…</p>}>
                 <Analytics />
               </Suspense>
+            </RequireIdentity>
+          }
+        />
+        <Route
+          path="/concerns"
+          element={
+            <RequireIdentity>
+              <Concerns />
             </RequireIdentity>
           }
         />
