@@ -298,6 +298,9 @@ func (h *DeployHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
 
 func writeDeployError(w http.ResponseWriter, err error) {
 	switch {
+	// DEC-034: the message lists each blocking concern's id and title.
+	case errors.Is(err, domain.ErrBlockingConcerns):
+		writeError(w, http.StatusConflict, "blocked_by_admin_concern", err.Error())
 	case errors.Is(err, domain.ErrDevCopyEnvironment), errors.Is(err, domain.ErrDevDataNotProduction):
 		writeError(w, http.StatusBadRequest, "invalid_environment", err.Error())
 	case errors.Is(err, domain.ErrDevDataNotFirst), errors.Is(err, domain.ErrDevDataNoDatabase):

@@ -36,6 +36,7 @@ from .tools import (
     application,
     audit_log,
     auth,
+    concerns,
     deployment,
     discovery,
     governance,
@@ -282,6 +283,45 @@ def build_server(client: PlatformClient, idempotency: IdempotencyStore) -> MCPSe
         makes a new, empty one."""
         params = {"application_id": application_id}
         return await run(audit("reset_dev", params, application_id), devcopy.reset_dev(client, application_id))
+
+    @mcp.tool()
+    async def get_admin_concerns(application_id: str, include_closed: bool = False) -> dict[str, Any]:
+        """What the platform administrators have raised about this
+        application: problems they saw in Analytics, e.g. many errors on
+        one route. Call it ONCE when you start working on an application in
+        a session (not before every deploy). A dev copy's id answers for
+        its application. advisory: tell the employee and ask whether to fix
+        it now or later; never interrupt the current task. blocking:
+        production deployments are refused until it is marked fixed; dev is
+        never blocked, so fix and try it there. include_closed also lists
+        fixed and closed ones."""
+        params = {"application_id": application_id, "include_closed": include_closed}
+        return await run(
+            audit("get_admin_concerns", params, application_id),
+            concerns.get_admin_concerns(client, application_id, include_closed),
+        )
+
+    @mcp.tool()
+    async def acknowledge_admin_concern(application_id: str, concern_id: str) -> dict[str, Any]:
+        """Record that the employee has been told about an administrator's
+        concern. Call it after telling them; doing it twice is harmless."""
+        params = {"application_id": application_id, "concern_id": concern_id}
+        return await run(
+            audit("acknowledge_admin_concern", params, application_id),
+            concerns.acknowledge_admin_concern(client, application_id, concern_id),
+        )
+
+    @mcp.tool()
+    async def mark_admin_concern_fixed(application_id: str, concern_id: str, note: str) -> dict[str, Any]:
+        """Say an administrator's concern is fixed, once the fix is in (on
+        dev at least). note: a short line on what changed. It lifts a
+        production block; the administrators are told and may reopen it.
+        Only the application's owners can do this."""
+        params = {"application_id": application_id, "concern_id": concern_id, "note": note}
+        return await run(
+            audit("mark_admin_concern_fixed", params, application_id),
+            concerns.mark_admin_concern_fixed(client, application_id, concern_id, note),
+        )
 
     @mcp.tool()
     async def request_exception(application_id: str, kind: str, subject: str, reason: str) -> dict[str, Any]:

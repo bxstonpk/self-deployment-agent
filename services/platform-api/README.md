@@ -701,6 +701,95 @@ the row showed the hold and Resume; Resume brought the application back
 (served 200) and the owner had both notifications. That browser check is a
 one-off, not a committed script.
 
+## How an administrator's concerns work (DEC-034)
+
+The platform owner decided (2026-12-11) how an administrator tells an
+application's owners, and the AI they build with, what to fix. A typical
+case is many errors on one route, seen in Analytics.
+
+- **Pulled, not pushed.** The employee's AI asks with the MCP's
+  `get_admin_concerns`, **once per working session** on an application.
+  Concerns are never added to other tools' answers.
+- **Two severities.**
+  - *Advisory*: the AI tells the employee, who decides when to fix it.
+  - *Blocking*: production deployments are refused until it is fixed or
+    an administrator closes it. **Dev and dev copies are never blocked.**
+- **Enforced here, not by the AI.** `InitiateDeploy` to production refuses
+  with HTTP 409 `blocked_by_admin_concern`, and the message lists each
+  concern's id, title and where. It refuses before anything is created.
+  Approving a production deployment that was already waiting is refused
+  too; rejecting it is not. The MCP maps the refusal to
+  `POLICY_VIOLATION`.
+- **Status:**
+  - `open` → `acknowledged`: the owners' AI told the employee; doing it
+    again is harmless.
+  - → `fixed`: an owner says it is fixed, with a required note. This lifts
+    a block.
+  - → `closed`: an administrator agrees, or drops it.
+  - An administrator can reopen a fixed or closed concern, and a blocking
+    one then blocks again.
+  - Every move happens in one `UPDATE … WHERE status = ANY(...)`, so two
+    people acting at once can't both succeed.
+- **A dev copy's concerns are its application's.** A concern raised on
+  `<app>-dev` is stored on `<app>` with environment `dev`, and asking with
+  either id answers for `<app>`.
+- **Who:**
+  - administrators (`PLATFORM_ADMIN_EMAILS`) raise, close, reopen and list
+    every application's concerns;
+  - the application's owners read them, acknowledge them and mark them
+    fixed;
+  - an administrator who doesn't own the application can read its
+    concerns but can't speak for the owners.
+- **Told:** the owners are notified (category `admin_concern`) when a
+  concern is raised, closed or reopened, and the administrators when one
+  is marked fixed.
+- **Audited** against the application (`concern.raise`, `.acknowledge`,
+  `.fixed`, `.close`, `.reopen`, with the concern's id in the detail), so
+  the owners see every step in the application's audit trail.
+- **Stored** in `admin_concerns` (migration `0033`). CHECK constraints keep
+  each status's timestamp present.
+
+| Endpoint | Who |
+|---|---|
+| `POST /admin/applications/{id}/concerns` `{severity, title, detail, environment, service, method, route, evidence}` | administrators |
+| `GET /admin/concerns?status=` | administrators |
+| `POST /admin/concerns/{concernId}/close` / `reopen` `{note}` | administrators |
+| `GET /applications/{id}/concerns[?all=true]` (active ones by default) | owners, administrators |
+| `POST /applications/{id}/concerns/{concernId}/acknowledge` | owners |
+| `POST /applications/{id}/concerns/{concernId}/fixed` `{note}` | owners |
+
+**Verified:**
+- Unit tests (`concern_service_test.go`) cover:
+  - raising and the owners' notification;
+  - who may do what;
+  - a dev copy's concerns;
+  - acknowledge, fixed with a note and the administrators' notification;
+  - close and reopen;
+  - only active blocking concerns block;
+  - the gate: production refused, dev not, and approval refused but
+    rejection allowed.
+- `services/mcp-server/scripts/verify_admin_concerns.py` ran against the
+  local stack, through the real MCP server over stdio. All 25 checks
+  passed, including:
+  - Thai titles intact;
+  - production refused with the concern listed;
+  - dev not refused for it;
+  - acknowledged still blocks; fixed lifts it; reopened blocks again;
+  - each step in the application's audit trail for its owner.
+- That run found that the first version audited concerns under their own
+  resource type. The audit log shows an entry only to its actor and to the
+  owners of the application it concerns, so an owner couldn't see the
+  administrator's steps. They are now recorded against the application.
+
+**Not verified / known gaps:**
+- **No build in the script.** It checks the gate before a build is
+  needed, so the MCP's `deploy_application` to production was not run
+  against a blocking concern. Its mapping to `POLICY_VIOLATION` is
+  covered by a unit test.
+- **Dev copies:** a concern raised on a dev copy is unit-tested only.
+- **No Portal screens yet.** Raising and closing concerns from the Admin
+  Portal is the next PR; until then, administrators use the API.
+
 ## How Rollback works (Module V)
 
 Mechanically, a rollback **is** a forward deploy — `Rollback` sources its

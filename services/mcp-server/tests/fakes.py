@@ -148,6 +148,28 @@ class FakePlatformClient:
         self.exceptions.append(e)
         return {"exception": e, "created": True}
 
+    async def list_concerns(self, application_id: str, include_closed: bool) -> list[dict[str, Any]]:
+        self._record("list_concerns", application_id, include_closed)
+        return [c for c in getattr(self, "concerns", [])
+                if include_closed or c.get("status") in ("open", "acknowledged")]
+
+    async def acknowledge_concern(self, application_id: str, concern_id: str) -> dict[str, Any]:
+        self._record("acknowledge_concern", application_id, concern_id)
+        for c in getattr(self, "concerns", []):
+            if c["id"] == concern_id:
+                if c["status"] == "open":
+                    c["status"] = "acknowledged"
+                return dict(c)
+        raise ToolError(ErrorCode.NOT_FOUND, "application or concern not found", platform_code="not_found")
+
+    async def mark_concern_fixed(self, application_id: str, concern_id: str, note: str) -> dict[str, Any]:
+        self._record("mark_concern_fixed", application_id, concern_id, note)
+        for c in getattr(self, "concerns", []):
+            if c["id"] == concern_id:
+                c.update(status="fixed", fix_note=note, blocks_production=False)
+                return dict(c)
+        raise ToolError(ErrorCode.NOT_FOUND, "application or concern not found", platform_code="not_found")
+
     async def list_exceptions(self, application_id: str) -> list[dict[str, Any]]:
         self._record("list_exceptions", application_id)
         return [e for e in self.exceptions if e["application_id"] == application_id]
