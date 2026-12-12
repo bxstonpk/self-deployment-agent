@@ -14,6 +14,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -27,6 +28,15 @@ import (
 
 type ApplicationHandler struct {
 	svc *service.ApplicationService
+	// holdOf is an administrator's suspension of the application
+	// (domain.ErrNotFound if none), shown on GET /applications/{id}.
+	holdOf func(ctx context.Context, applicationID string) (domain.AdminHold, error)
+}
+
+// SetHolds lets GET /applications/{id} say whether an administrator
+// suspended the application, by whom and why.
+func (h *ApplicationHandler) SetHolds(holdOf func(ctx context.Context, applicationID string) (domain.AdminHold, error)) {
+	h.holdOf = holdOf
 }
 
 func NewApplicationHandler(svc *service.ApplicationService) *ApplicationHandler {
@@ -51,6 +61,9 @@ type applicationResponse struct {
 	CreatedAt           string  `json:"created_at"`
 	UpdatedAt           string  `json:"updated_at"`
 	ValidatedAt         *string `json:"validated_at,omitempty"`
+	// Hold is an administrator's suspension (DEC-030), on GET
+	// /applications/{id} only; null when there is none.
+	Hold *adminHoldResponse `json:"hold,omitempty"`
 }
 
 func toApplicationResponse(a domain.Application) applicationResponse {
@@ -129,7 +142,18 @@ func (h *ApplicationHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeApplicationError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toApplicationResponse(app))
+	resp := toApplicationResponse(app)
+	if h.holdOf != nil {
+		hold, err := h.holdOf(r.Context(), id)
+		switch {
+		case err == nil:
+			resp.Hold = toAdminHoldResponse(&hold)
+		case !errors.Is(err, domain.ErrNotFound):
+			writeApplicationError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type updateMetadataRequest struct {

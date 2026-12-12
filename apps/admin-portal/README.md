@@ -786,27 +786,32 @@ capped so one minute draws one bar.
 
 ### Analytics (administrators), verified for real
 
-**Analytics** (`/analytics`, administrators only) is both the live view
-and the history view. The old Dashboard is gone: its live part is now the
-top and bottom of this page (`src/components/LiveNow.tsx`), and
-`/dashboard` redirects here. The history is the Platform API's
-`/admin/analytics/*`; how traffic is counted (actions, visits, visitors)
-is the API's, in `services/platform-api/internal/domain/analytics_query.go`.
+**Analytics** (`/analytics`, administrators only) is the history view
+over the Platform API's `/admin/analytics/*`, and it updates itself. How
+traffic is counted (actions, visits, visitors) is the API's, in
+`services/platform-api/internal/domain/analytics_query.go`.
 
-**Live.**
-- **Right now** (top): the host's CPU, memory and disk, requests in the
-  latest minute, and what's running, from `/admin/overview` every
-  5 seconds.
-- **Applications now** (bottom): every application with what it uses now,
-  sortable and filterable, with the administrator's **Suspend** and
-  **Resume**. It sits outside the history, so it works even when the
-  history can't load.
-- **The history re-reads itself** while its window ends now: every
-  15 seconds for 1 hour, 30 seconds for today and 24 hours, 2 minutes for
-  7 days, and 10 minutes for 30 and 90 days. A custom range isn't
-  re-read. A refresh the page makes by itself redraws in place, without
-  dimming.
-- **Pause** stops both. Nothing refreshes while the browser tab is hidden.
+**The old Dashboard is gone,** and nothing from it is on this page:
+- `/dashboard` redirects here.
+- An administrator's **Suspend** and **Resume** (DEC-030) are on each
+  application's own page (see below).
+
+**Real-time, with no Refresh needed.**
+- **The charts re-read themselves** while their window ends now:
+
+  | Range | Re-read every |
+  |---|---|
+  | 1 hour | 15 seconds |
+  | Today, 24 hours | 30 seconds |
+  | 7 days | 2 minutes |
+  | 30 and 90 days | 10 minutes |
+
+  A custom range isn't re-read, and its label says "Fixed range".
+- **No flicker:** a refresh the page makes by itself redraws in place,
+  without dimming.
+- **"Live · updated hh:mm:ss"** says when the charts were last read.
+- **Pause** stops the refreshes. Nothing refreshes while the browser tab
+  is hidden.
 - **How fresh the charts are:** requests reach the history within the
   metrics sampler's interval (15 s by default). Per-minute CPU and memory
   are rolled up every minute (it was every 5 minutes), so they trail by
@@ -838,7 +843,7 @@ numbers always agree:
 - **When it's busy:** a weekday × hour heatmap in the browser's time zone.
 - **Who uses what:** a Sankey of the busiest 20 visitor → application
   pairs.
-- **Use in this window:** a table of each application's use.
+- **Applications:** a table of each application's use.
 - **The numbers behind the charts:** a table of every bucket.
 
 **How it's built:**
@@ -865,17 +870,12 @@ numbers always agree:
   - CPU and memory on one percentage scale: an application's 200% on four
     cores is drawn as 50%, and its memory is a share of the server's, not
     of its own limit.
-- `src/components/LiveNow.test.tsx` holds the old Dashboard's tests, now
-  run against this page: the host tiles, sorting, filtering, idle,
-  suspend with a reason, resume, and host readings unavailable. It also
-  checks two things:
-  - the live part is re-read every 5 seconds and stops when paused;
-  - the history is re-read every 30 seconds for 24 hours, and never for a
-    custom range.
-- The live behaviour was also rendered for real against the local stack.
-  In 32 seconds the page made 6 overview calls and re-read the history
-  once. `/dashboard` landed on `/analytics`, and there were no console
-  errors.
+  - the charts are re-read on their own: 24 hours every 30 seconds and
+    1 hour every 15 seconds, stopped by Pause, and never for a custom
+    range;
+  - none of the old Dashboard's parts are on the page.
+- The page was rendered for real against the local stack: it showed only
+  the charts and tables, with "Live · updated" in the header.
 - The page was rendered for real through the local gateway build with a
   week of seeded traffic, and screenshotted with Playwright. There were no
   console errors.
@@ -888,3 +888,37 @@ numbers always agree:
 
 **Not verified:** the page has not been viewed against the LAN host's real
 traffic.
+
+### An administrator's suspension on the application's page (DEC-030), verified for real
+
+An administrator's **Suspend** and **Resume** used to be in the Dashboard.
+With the Dashboard gone, they are on each application's page, under
+**Lifecycle actions**:
+- **Who sees the controls:** an administrator (`/auth/me`'s `is_admin`)
+  sees **Suspend as administrator…**, which asks for a reason the owners
+  are told, and, while a hold is on, **Resume as administrator**. The
+  Platform API refuses anyone else.
+- **What everyone sees:** `GET /applications/{id}` now carries the hold
+  (`hold`: reason, by whom, when), so owners see who suspended it and why.
+- **Owner buttons during a hold:** the owners' Resume, Archive and Delete
+  are disabled while the hold is on, matching what the server allows.
+
+**Verified:**
+- `src/pages/ApplicationDetail.test.tsx` checks:
+  - an administrator suspends with a reason, sees the hold, and resumes it
+    with the administrators' endpoints;
+  - an owner sees the reason with Resume, Archive and Delete disabled, and
+    no administrator controls.
+- Rendered for real on the local stack, against a running application:
+  - Suspend with a reason led to the banner, with the owners' Resume
+    disabled;
+  - Resume as administrator brought the application back to running, and
+    `GET /applications/{id}` then had no hold.
+- That run found that Archive and Delete were still clickable during a
+  hold (the server refuses them). Both are now disabled.
+
+**Not verified:** a resume of an application whose database container is
+gone fails. The first local run hit this on a test application whose
+database had been removed outside the platform: the hold stays, and the
+failure is in the audit log. This is the existing resume path, unchanged
+here.

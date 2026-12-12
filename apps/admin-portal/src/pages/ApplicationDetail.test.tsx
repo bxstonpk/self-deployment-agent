@@ -60,9 +60,13 @@ function mockPlatformApi(
     logsError?: { status: number; code: string; message: string };
     metrics?: object;
     metricsError?: { status: number; code: string; message: string };
+    isAdmin?: boolean;
   } = {},
 ) {
   const calls: Call[] = [];
+  // The application as the server has it now: an administrator's suspend
+  // or resume changes what the next GET returns.
+  let current: Record<string, unknown> = { ...(opts.app ?? APP) };
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string | URL | Request, init?: RequestInit) => {
@@ -118,7 +122,19 @@ function mockPlatformApi(
         const entries = (opts.logs ?? LOG_LINES).filter((l) => !contains || l.message.includes(contains));
         return Promise.resolve(jsonResponse({ entries, next_cursor: opts.nextCursor ?? null }));
       }
-      if (path === "/applications/app-1") return Promise.resolve(jsonResponse(opts.app ?? APP));
+      if (path === "/auth/me") {
+        return Promise.resolve(jsonResponse({ id: "user-1", email: "someone@sti-th.com", is_admin: opts.isAdmin ?? false, is_approver: false }));
+      }
+      if (method === "POST" && path === "/admin/applications/app-1/suspend") {
+        const hold = { reason: JSON.parse(String(init?.body)).reason, held_by_email: "admin@sti-th.com", held_at: "2026-10-26T02:00:00Z" };
+        current = { ...current, lifecycle_status: "suspended", hold };
+        return Promise.resolve(jsonResponse(hold));
+      }
+      if (method === "POST" && path === "/admin/applications/app-1/resume") {
+        current = { ...current, lifecycle_status: "running", hold: null };
+        return Promise.resolve(jsonResponse(current));
+      }
+      if (path === "/applications/app-1") return Promise.resolve(jsonResponse(current));
       if (path === "/applications/app-1/secrets") {
         return Promise.resolve(
           opts.secretsForbidden
@@ -563,5 +579,61 @@ describe("ApplicationDetail — Metrics", () => {
 
     expect(within(section).getByText(/Nothing has run yet/)).toBeInTheDocument();
     expect(calls.some((c) => c.path === "/applications/app-1/metrics")).toBe(false);
+  });
+});
+
+describe("ApplicationDetail — an administrator's suspension", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    signInAs();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function lifecycleSection(): HTMLElement {
+    return screen.getByRole("heading", { name: "Lifecycle actions" }).closest("section") as HTMLElement;
+  }
+
+  it("lets an administrator suspend with a reason, then shows the hold to everyone and resumes it", async () => {
+    const calls = mockPlatformApi({ isAdmin: true });
+    renderDetail();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Suspend as administrator…" }));
+
+    const section = lifecycleSection();
+    const reason = within(section).getByRole("textbox", { name: "Why suspend overtime" });
+    const submit = within(reason.closest("form") as HTMLElement).getByRole("button", { name: "Suspend" });
+    expect(submit).toBeDisabled(); // a reason is required
+    await user.type(reason, "leaks data");
+    await user.click(submit);
+
+    const suspend = calls.find((c) => c.path === "/admin/applications/app-1/suspend")!;
+    expect(suspend.method).toBe("POST");
+    expect(JSON.parse(suspend.body!)).toEqual({ reason: "leaks data" });
+    expect(await within(section).findByText(/Suspended by a platform administrator \(admin@sti-th.com/)).toHaveTextContent("leaks data");
+    // The owners' own Resume can't lift it.
+    expect(within(section).getByRole("button", { name: "Resume" })).toBeDisabled();
+
+    await user.click(within(section).getByRole("button", { name: "Resume as administrator" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/admin/applications/app-1/resume")).toBe(true));
+    await waitFor(() => expect(within(section).queryByText(/Suspended by a platform administrator/)).toBeNull());
+  });
+
+  it("shows an owner why an administrator suspended it, without offering the administrator's controls", async () => {
+    mockPlatformApi({
+      app: { ...APP, lifecycle_status: "suspended", hold: { reason: "leaks data", held_by_email: "admin@sti-th.com", held_at: "2026-10-26T02:00:00Z" } },
+    });
+    renderDetail();
+
+    const banner = await screen.findByText(/Suspended by a platform administrator/);
+    expect(banner).toHaveTextContent("leaks data. Only an administrator can resume it");
+    const section = lifecycleSection();
+    expect(within(section).getByRole("button", { name: "Resume" })).toBeDisabled();
+    expect(within(section).getByRole("button", { name: "Archive" })).toBeDisabled();
+    expect(within(section).getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(within(section).queryByRole("button", { name: /as administrator/ })).toBeNull();
   });
 });

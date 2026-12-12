@@ -187,6 +187,67 @@ describe("Analytics", () => {
     expect(JSON.parse(series.textContent!)).toEqual([1000, 0, 500]);
   });
 
+  it("re-reads the charts on its own while the window ends now, and stops when paused", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      renderWithProviders(<Analytics />, { route: "/analytics" });
+      await screen.findByRole("region", { name: "Totals for the window" });
+      const traffic = () => callsTo(fetchMock, "/traffic").length;
+
+      // The last 24 hours (the default) are re-read every 30 seconds.
+      const before = traffic();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(() => expect(traffic()).toBe(before + 1));
+      expect(screen.getByText(/^Live · updated/)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Pause" }));
+      const paused = traffic();
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(traffic()).toBe(paused);
+      expect(screen.getByText(/^Paused · updated/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-reads one hour every 15 seconds, and never a custom range", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      renderWithProviders(<Analytics />, { route: "/analytics" });
+      await screen.findByRole("region", { name: "Totals for the window" });
+      const traffic = () => callsTo(fetchMock, "/traffic").length;
+
+      await userEvent.click(screen.getByRole("button", { name: "1 hour" }));
+      await vi.waitFor(() => expect(callsTo(fetchMock, "/traffic").some((u) => {
+        const span = Date.parse(u.searchParams.get("to")!) - Date.parse(u.searchParams.get("from")!);
+        return span === 3_600_000;
+      })).toBe(true));
+      const hour = traffic();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(traffic()).toBe(hour + 1));
+
+      await userEvent.click(screen.getByRole("button", { name: "Custom" }));
+      const custom = traffic();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(traffic()).toBe(custom);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("has no live dashboard parts: no host tiles, no applications-now table", async () => {
+    vi.stubGlobal("fetch", routeFetch());
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    await screen.findByRole("region", { name: "Totals for the window" });
+    expect(screen.queryByRole("region", { name: "Right now" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Applications now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Suspend/ })).toBeNull();
+  });
+
   it("tells someone who isn't an administrator so", async () => {
     vi.stubGlobal("fetch", routeFetch({ "/analytics/": jsonResponse({ error: { code: "forbidden", message: "no" } }, 403) }));
     renderWithProviders(<Analytics />, { route: "/analytics" });

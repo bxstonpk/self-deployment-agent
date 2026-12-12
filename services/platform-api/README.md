@@ -631,9 +631,12 @@ administrator can start it again.
 
 - **Who.** Accounts in `PLATFORM_ADMIN_EMAILS`. `POST
   /admin/applications/{id}/suspend {"reason": ...}` and `POST
-  /admin/applications/{id}/resume`. The Admin Portal's Dashboard has a
-  **Suspend** button on every running or suspended application, which asks
-  for the reason, and **Resume** on a held one, which shows the reason.
+  /admin/applications/{id}/resume`. In the Admin Portal, each
+  application's page has **Suspend as administrator…** for a running or
+  suspended application, which asks for the reason, and **Resume as
+  administrator** on a held one. (This was in the Dashboard, which is
+  gone.) `GET /applications/{id}` carries the hold as `hold` (reason, by
+  whom, when; absent when there is none), so the page can show owners why.
 - **What it does.** The ordinary Suspend: every container stops, the proxy
   stops serving it, and the database and its data stay. A reason is
   required. The owners get a notification with the reason and the

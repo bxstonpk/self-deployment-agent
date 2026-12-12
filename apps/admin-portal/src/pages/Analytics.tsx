@@ -20,7 +20,6 @@ import {
 } from "../api/client";
 import { ApiError } from "../api/types";
 import { EChart, type EChartOption } from "../components/EChart";
-import { LiveApplications, LiveTiles } from "../components/LiveNow";
 import { formatBytes } from "../format";
 import { HISTORY_REFRESH_MS, rangeWindow, type RangeKey } from "../analyticsRange";
 
@@ -31,12 +30,10 @@ import { HISTORY_REFRESH_MS, rangeWindow, type RangeKey } from "../analyticsRang
 // window, so the numbers always agree. What each count means is the
 // Platform API's (domain/analytics_query.go); the page only draws it.
 //
-// It is live too: the host and every application right now (refreshed
-// every 5 seconds, with Suspend/Resume), and the history charts re-read on
-// their own while the window ends now, more often the shorter it is.
-// Nothing refreshes while the tab is hidden or the page is paused.
-
-const LIVE_REFRESH_MS = 5_000;
+// The charts are live: they re-read on their own while the window ends
+// now, more often the shorter it is, so nobody has to press Refresh.
+// Nothing refreshes while the tab is hidden or the page is paused. An
+// administrator's Suspend/Resume is on each application's page.
 
 // Chart colours (the dataviz reference palette): one hue per series,
 // assigned in fixed order; 4xx/5xx wear the status colours because they
@@ -148,8 +145,8 @@ export function Analytics() {
   const [compare, setCompare] = useState<CompareKey>("cpu-traffic");
   const [heatMetric, setHeatMetric] = useState<HeatmapMetric>("actions");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [liveError, setLiveError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [traffic, setTraffic] = useState<AnalyticsTraffic | null>(null);
   const [resources, setResources] = useState<AnalyticsResources | null>(null);
   const [flow, setFlow] = useState<AnalyticsFlow | null>(null);
@@ -172,27 +169,16 @@ export function Analytics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, custom, application, environment, tz, reloadKey]);
 
-  // Right now: the host and every application. Also the application list
-  // for the filter.
-  const loadLive = useCallback(() => {
+  // The application list for the filter, and the server's cores and
+  // memory for the CPU and memory chart.
+  useEffect(() => {
     if (!identity) return;
     getAdminOverview(identity)
-      .then((o) => {
-        setOverview(o);
-        setLiveError(null);
-      })
+      .then(setOverview)
       .catch((err) => {
         if (err instanceof ApiError && err.status === 403) setForbidden(true);
-        else setLiveError(err instanceof Error ? err.message : String(err));
       });
   }, [identity]);
-
-  useEffect(() => {
-    loadLive();
-    if (paused) return;
-    const t = setInterval(() => !document.hidden && loadLive(), LIVE_REFRESH_MS);
-    return () => clearInterval(t);
-  }, [loadLive, paused]);
 
   // The history, re-read while its window ends now.
   useEffect(() => {
@@ -229,6 +215,7 @@ export function Analytics() {
         setFlow(f);
         setErrors(e);
         setError(null);
+        setUpdatedAt(new Date());
       })
       .catch((err) => {
         if (cancelled) return;
@@ -463,32 +450,22 @@ export function Analytics() {
       <div className="page-header">
         <div>
           <h1>Analytics</h1>
-          <p className="hint">The platform right now, how the applications are used over time, what that costs the server, and where it goes wrong.</p>
+          <p className="hint">How the applications are used over time, what that costs the server, and where it goes wrong. Updates on its own.</p>
         </div>
         <div className="dash-controls">
-          {overview && (
+          {updatedAt && (
             <span className="dash-updated">
-              {paused ? "Paused" : "Live"} · updated {new Date(overview.generated_at).toLocaleTimeString()}
+              {!HISTORY_REFRESH_MS[range] ? "Fixed range" : paused ? "Paused" : "Live"} · updated {updatedAt.toLocaleTimeString()}
             </span>
           )}
           <button type="button" onClick={() => setPaused((p) => !p)}>
             {paused ? "Resume" : "Pause"}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              loadLive();
-              setReloadKey((k) => k + 1);
-            }}
-            disabled={loading}
-          >
+          <button type="button" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
             {loading ? "Loading…" : "Refresh"}
           </button>
         </div>
       </div>
-
-      {liveError && <div className="error-banner" role="alert">{liveError}</div>}
-      {overview && <LiveTiles data={overview} />}
 
       <section className="analytics-filters" aria-label="Filters">
         <div className="analytics-ranges" role="group" aria-label="Time range">
@@ -659,7 +636,7 @@ export function Analytics() {
           </div>
 
           <section className="card">
-            <h2>Use in this window</h2>
+            <h2>Applications</h2>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -745,9 +722,6 @@ export function Analytics() {
           </section>
         </div>
       )}
-
-      {/* Outside the history: Suspend and Resume work even when it can't load. */}
-      {overview && <LiveApplications data={overview} identity={identity} onChanged={loadLive} />}
     </div>
   );
 }
