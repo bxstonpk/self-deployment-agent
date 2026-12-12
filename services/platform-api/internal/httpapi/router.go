@@ -12,6 +12,7 @@ type RouterConfig struct {
 	Authenticator Authenticator
 	Applications  *ApplicationHandler
 	Admin         *AdminHandler
+	Analytics     *AnalyticsHandler
 	Policy        *PolicyHandler
 	Departments   *DepartmentHandler
 	Validation    *ValidationHandler
@@ -99,6 +100,13 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			r.Get("/overview", cfg.Admin.Overview)
 			r.Post("/applications/{id}/suspend", cfg.Admin.Suspend)
 			r.Post("/applications/{id}/resume", cfg.Admin.Resume)
+			if cfg.Analytics != nil {
+				r.Get("/analytics/traffic", cfg.Analytics.Traffic)
+				r.Get("/analytics/resources", cfg.Analytics.Resources)
+				r.Get("/analytics/flow", cfg.Analytics.Flow)
+				r.Get("/analytics/errors", cfg.Analytics.Errors)
+				r.Get("/analytics/heatmap", cfg.Analytics.Heatmap)
+			}
 		})
 	}
 
