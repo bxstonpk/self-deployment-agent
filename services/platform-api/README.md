@@ -2186,9 +2186,9 @@ cross-application administrator view would be audited — it doesn't exist.
   decision: it is explicitly an administrator and auditor view, and by
   `DEC-002` (Decided 2026-09-11) those roles don't exist, permanently, for
   this deployment.
-- **NFR-032's retention durations are still TBD.** The purge exists (see
-  **The analytics history** below), but every period defaults to 0, which
-  keeps everything; `request_buckets` is never purged.
+- **NFR-032's retention is DEC-035** (decided 2026-12-12): raw readings 14
+  days, per-minute roll-ups 180, requests 90, per-hour roll-ups kept. See
+  **The analytics history** below. `request_buckets` is never purged.
 - **No custom application metrics.** FR-090's alternative flow allows an
   application to expose its own metrics endpoint for collection; only the
   platform's own baseline is collected.
@@ -2298,14 +2298,21 @@ next step.
 
 | Tier | Setting | Default |
 |---|---|---|
-| Raw container and host readings | `METRICS_RAW_RETENTION_DAYS` | 0 (keep) |
-| Per-minute roll-ups | `METRICS_MINUTE_RETENTION_DAYS` | 0 (keep) |
+| Raw container and host readings | `METRICS_RAW_RETENTION_DAYS` | 14 days |
+| Per-minute roll-ups | `METRICS_MINUTE_RETENTION_DAYS` | 180 days |
 | Per-hour roll-ups | none | always kept |
-| Requests | `REQUEST_EVENT_RETENTION_DAYS` | 0 (keep) |
+| Requests | `REQUEST_EVENT_RETENTION_DAYS` | 90 days |
 
-- **Why the defaults keep everything:** NFR-032's durations are TBD, so
-  the platform doesn't pick them. The proposal on the table (raw 14 days,
-  minutes 180, requests 90) is not a decision.
+- **The defaults are DEC-035** (NFR-032, decided 2026-12-12). They are set
+  in `docker-compose.yml` and in `internal/config` for when the variables
+  are unset. 0 still keeps a tier forever.
+- **What each period limits:**
+  - the application page's Metrics reads raw readings, for 24 hours at
+    most;
+  - Analytics' CPU and memory read the per-minute roll-ups for steps under
+    an hour and the per-hour ones otherwise, so long ranges keep working;
+  - Analytics' traffic, visitors, flow, heatmap and error routes read the
+    requests, so they reach back 90 days, Analytics' longest range.
 - **How the purge runs:** it runs after the roll-up, in batches of
   10,000. If the roll-up failed, nothing is purged: raw readings are only
   let go once what they add up to is stored.
@@ -2322,9 +2329,17 @@ next step.
 - **When several containers serve one service in the same minute,** as
   during a deploy's handover, the minute's average mixes them rather than
   summing them.
-- **Retention is only partly verified.** The roll-up was checked live;
-  the purge statements were run live only inside a transaction that was
-  rolled back. The Go purge path is unit-tested with a fake store.
+- **Retention, verified on the local stack with DEC-035's defaults.** The
+  first sweep after a restart removed every tier's rows past its period
+  ("metrics history: purged 31658 row(s) past retention"):
+  - all 31,656 raw readings older than 14 days;
+  - a planted per-minute row from 200 days ago, while one from 170 days
+    ago was kept;
+  - a planted request from 100 days ago, while one from 80 days ago was
+    kept.
+
+  Per-hour rows were untouched. `config_retention_test.go` covers the
+  defaults, an explicit 0, an override, and refusing a negative value.
 
 ### Verifying it
 

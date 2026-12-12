@@ -68,6 +68,7 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | DEC-032 | Process & Governance | RESTful APIs, and state in the address | Platform owner | Before Production Go-Live | **Decided (2026-10-30)** |
 | DEC-033 | Process & Governance | Handing promoted applications to IT | Platform owner | Before Production Go-Live | **Decided (2026-11-16)** |
 | DEC-034 | Process & Governance | Administrators' concerns to the employee's AI | Platform owner | Before Production Go-Live | **Decided (2026-12-11)** |
+| DEC-035 | Operational | How long metrics and requests are kept (NFR-032) | Platform owner | Before Production Go-Live | **Decided (2026-12-12)** |
 
 ---
 
@@ -445,6 +446,17 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | Resolution | **Chosen by the owner:** <br>**Pull, not push.** The AI asks with a dedicated MCP tool (`get_admin_concerns`); concerns aren't piggybacked on other tools' answers. <br>**Asked once per working session,** when the AI starts on an application, not before every deploy, so development isn't slowed down. <br>**Two severities:** *advisory* (the AI tells the employee, who decides when to fix it; it never interrupts the task at hand) and *blocking* (production deployments are refused until it is fixed or an administrator closes it). **Dev is never blocked.** <br>**Enforced by the platform, not the AI:** the production deploy itself is refused, with the concerns listed, so nothing depends on the AI remembering to ask. <br>**Implementation choices, not separately decided:** <br>• A concern goes open → acknowledged (the AI told the employee) → fixed (an owner says so, with a note, which lifts a block) → closed (an administrator agrees, or drops it). An administrator can reopen a fixed or closed one. <br>• A concern raised on a dev copy belongs to its application. <br>• An approval decided while a blocking concern is active is refused too; rejecting stays possible. <br>• The owners are notified when one is raised, closed or reopened, and the administrators when one is marked fixed. |
 | Target Phase | Before Production Go-Live |
 
+#### DEC-035 — How Long Metrics and Requests Are Kept (NFR-032)
+
+| Field | Detail |
+|---|---|
+| Topic | NFR-032's retention durations for the platform's own measurements |
+| Question | How long are raw resource readings, per-minute roll-ups and recorded requests kept? Until now every tier was kept for good, because NFR-032 left the durations TBD. |
+| Decision Owner | Platform owner |
+| Status | **Decided (2026-12-12)** |
+| Resolution | **Chosen by the owner, the values proposed with the analytics work:** <br>• **Raw container and host readings: 14 days** (`METRICS_RAW_RETENTION_DAYS=14`). They feed the application page's Metrics (24 hours at most), alerts and the roll-ups. <br>• **Per-minute roll-ups: 180 days** (`METRICS_MINUTE_RETENTION_DAYS=180`). <br>• **Per-hour roll-ups: kept for good,** as before (a few MB). <br>• **Recorded requests: 90 days** (`REQUEST_EVENT_RETENTION_DAYS=90`), the longest range Analytics offers. They carry the browser's visitor cookie and the paths visited, so they aren't kept for good. Analytics' traffic, visitors and error routes reach back 90 days. <br>**Sizes on the LAN host when decided:** raw readings 382 MB after 7 weeks (about 2.9 GB a year if kept); per-minute 72 MB; requests about 1 MB a day at current use; 36 GB of disk free. <br>Application logs stay at 90 days (DEC-027). The audit log is not affected (DEC-010). |
+| Target Phase | Before Production Go-Live |
+
 ---
 
 ## 9. Operational
@@ -511,7 +523,7 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | Why It Matters | Without a period nothing is purged and the platform database grows without bound; too short loses evidence for troubleshooting. |
 | Decision Owner | Platform owner |
 | Status | **Decided (2026-10-23)** |
-| Resolution | **90 days.** platform-api deletes application log lines older than 90 days, hourly (`LOG_RETENTION_DAYS=90`; 0 would keep them forever). This covers what applications print (Module S) only. The audit log is immutable by design (FR-106) and its retention remains DEC-010. Metric retention (NFR-032) has not been decided. |
+| Resolution | **90 days.** platform-api deletes application log lines older than 90 days, hourly (`LOG_RETENTION_DAYS=90`; 0 would keep them forever). This covers what applications print (Module S) only. The audit log is immutable by design (FR-106) and its retention remains DEC-010. Metric retention (NFR-032) was decided later: DEC-035. |
 | Target Phase | Before Production Go-Live |
 
 ---
