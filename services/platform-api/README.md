@@ -484,8 +484,8 @@ traffic path, not a platform management endpoint.
      - It keeps the containers of running and in-flight deployments, and
        of suspended ones, because Resume starts and health-checks them
        before it marks the deployment Running again.
-     - Database containers (`platform-db-*`) and build and test containers
-       are never touched.
+     - Build and test containers are never touched. Database containers
+       (`platform-db-*`) have their own sweep, below.
      - `Stop` treats a container that is already gone as stopped: a
        superseded deployment's containers are stopped from its record and
        again from its runtime state.
@@ -522,6 +522,55 @@ scaling built (that would need a load balancer in front of N containers,
 well beyond this state's scope). `scaling.max` isn't enforced as a real
 ceiling above 1 for the same reason. This is a known simplification, not an
 oversight.
+
+
+**Orphaned database containers.** A database container
+(`platform-db-<app>-<id>`) can be left with no live record in two ways:
+- platform-api stopped while provisioning, after the container started but
+  before the record was written;
+- deprovisioning recorded the database as gone but failed to remove its
+  container.
+
+What that costs:
+- The container holds memory for nothing, which matters on a 3.3 GB host.
+  On the LAN host one was found and removed by hand.
+- By the code, the first kind also keeps its name. The application's next
+  provisioning creates a container with that same name, which Docker
+  refuses. This was not reproduced.
+
+**The fix:** `DatabaseService.SweepOrphans` runs at start and every 10
+minutes.
+- It removes every `platform-db-*` container (running or asleep) whose ID
+  is not the `container_id` of a `provisioned` record. The container's
+  anonymous volumes go with it.
+- **The 15-minute guard:** it leaves alone any container younger than 15
+  minutes. Provisioning writes the record only once the database accepts
+  connections, which can take up to 5 minutes. A provisioning that hits a
+  leftover name can therefore only succeed after the sweep has removed it.
+- If the records can't be read, it removes nothing.
+
+**Verified:**
+- Unit tests (`database_orphans_test.go`):
+  - a live database is kept;
+  - a deprovisioned one and a never-recorded one are removed;
+  - a young one is kept;
+  - nothing is removed when the records can't be read.
+- On the local stack, with a stand-in orphan (`platform-db-sweeptest-*`,
+  an alpine container with no record):
+  - the startup sweep kept it while it was 4 seconds old;
+  - after 15 minutes, a restart's sweep removed it ("database: removed
+    platform-db-sweeptest-1318: no live database record names it").
+- `scripts/verify_backups.py` passed with the sweep running, including a
+  platform-api restart while its MySQL and Postgres databases were live.
+
+**Not verified:**
+- **No real interrupted provisioning.** The orphan was a stand-in started
+  by hand, not one left by stopping platform-api mid-provisioning.
+- **Old live databases:** the run's live databases were younger than 15
+  minutes. That an old live database is kept is covered by the unit test
+  only.
+- **Networks:** the leftover network (`platform-net-*`) is not removed.
+  The next provisioning reuses it.
 
 ## How an application's URL works (FR-053)
 
