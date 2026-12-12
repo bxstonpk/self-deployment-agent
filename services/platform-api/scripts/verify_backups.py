@@ -18,7 +18,8 @@ checks:
     differential brings back exactly the data at that point after the
     table was dropped, restoring the full brings back the earlier data,
     and each restore first takes a pre-restore backup
-  - a new full retires the previous set: records and files
+  - a new full retires the previous set: records and files, and a failed
+    differential with no base
   - deleting the application deletes its backups
 
 and, once: a deployment.yaml with `database: backup: monthly` fails
@@ -71,6 +72,13 @@ def _api(method, path, body=None, raw=None, expect=(200, 201)):
     if expect and status not in expect:
         raise SystemExit(f"{method} {path} -> {status}: {json.dumps(parsed)[:600]}")
     return status, parsed
+
+
+def _platform_sql(sql: str) -> str:
+    """One statement against the platform's own database; its first value."""
+    out = _docker("compose", "exec", "-T", "postgres", "sh", "-c",
+                  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -q -v ON_ERROR_STOP=1', stdin=sql + ";\n")
+    return out.splitlines()[0] if out else ""
 
 
 def _docker(*args, check=True, stdin=None):
@@ -225,11 +233,20 @@ def verify_engine(dept, engine, suffix):
     _check(len(rows) == 200 and rows[2].endswith("payroll-row-3"),
            f"restoring the full brings back the earlier data ({len(rows)} rows, row 3 original)")
 
+    # A differential that failed has no base. Retiring one used to break
+    # the table's check (23514), so it stayed for good (migration 0034).
+    failed_id = _platform_sql(
+        "INSERT INTO database_backups (id, application_id, database_id, kind, trigger, status, error) "
+        f"SELECT gen_random_uuid(), application_id, id, 'differential', 'scheduled', 'failed', 'verify: planted' "
+        f"FROM provisioned_databases WHERE application_id = '{app_id}' ORDER BY provisioned_at DESC LIMIT 1 RETURNING id")
+
     _, newfull = _api("POST", f"/applications/{app_id}/backups", {"kind": "full"})
     _, overview = _api("GET", f"/applications/{app_id}/backups")
     ids = [b["id"] for b in overview["backups"]]
     _check(ids == [newfull["backup"]["id"]], f"a new full retires the whole previous set ({len(ids)} backup(s) left)")
     _check(_backup_files(app_id) == [newfull["backup"]["id"] + ".bak"], "and its files")
+    _check(bool(failed_id) and _platform_sql(f"SELECT status FROM database_backups WHERE id = '{failed_id}'") == "deleted",
+           "a failed differential (no base) is retired with the set")
     return app_id, name
 
 
