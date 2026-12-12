@@ -816,3 +816,146 @@ export async function getDevCopy(identity: Identity, applicationId: string): Pro
 export function resetDevCopy(identity: Identity, applicationId: string): Promise<{ removed: string }> {
   return request(identity, "DELETE", `/applications/${encodeURIComponent(applicationId)}/dev`);
 }
+
+// --- Analytics: the administrators' history view (/admin/analytics/*) ---
+
+export interface AnalyticsFilters {
+  from?: string; // RFC3339
+  to?: string;
+  step?: string; // 1m 5m 15m 1h 3h 6h 24h
+  application?: string;
+  environment?: "dev" | "production" | "";
+  tz?: string;
+}
+
+export interface AnalyticsWindow {
+  from: string;
+  to: string;
+  step_seconds: number;
+  application_id?: string;
+  environment?: string;
+  time_zone: string;
+}
+
+export interface AnalyticsTrafficPoint {
+  at: string;
+  hits: number;
+  actions: number;
+  page_views: number;
+  visits: number;
+  visitors: number;
+  client_errors: number;
+  server_errors: number;
+  latency_ms_avg: number;
+  latency_ms_p95: number;
+  response_bytes: number;
+  unidentified_requests: number;
+}
+
+export interface AnalyticsTraffic {
+  window: AnalyticsWindow;
+  counting: { action_repeat_window_seconds: number; visit_gap_seconds: number };
+  totals: Omit<AnalyticsTrafficPoint, "at" | "response_bytes">;
+  points: AnalyticsTrafficPoint[];
+}
+
+export interface AnalyticsResourcePoint {
+  at: string;
+  cpu_percent_avg: number;
+  cpu_percent_max: number;
+  memory_bytes_avg: number;
+  memory_bytes_max: number;
+  memory_bytes_total: number;
+}
+
+export interface AnalyticsResources {
+  window: AnalyticsWindow;
+  tier: "minute" | "hour";
+  host: AnalyticsResourcePoint[];
+  application?: AnalyticsResourcePoint[];
+}
+
+export interface AnalyticsAppUsage {
+  application_id: string;
+  name: string;
+  environment: string;
+  hits: number;
+  actions: number;
+  visits: number;
+  visitors: number;
+  server_errors: number;
+  last_used_at: string;
+}
+
+export interface AnalyticsVisitorUsage {
+  visitor_id: string;
+  application_id: string;
+  name: string;
+  environment: string;
+  actions: number;
+  visits: number;
+  first_at: string;
+  last_at: string;
+}
+
+export interface AnalyticsFlow {
+  window: AnalyticsWindow;
+  applications: AnalyticsAppUsage[];
+  links: AnalyticsVisitorUsage[];
+}
+
+export interface AnalyticsErrorRoute {
+  application_id: string;
+  name: string;
+  environment: string;
+  service: string;
+  method: string;
+  route: string;
+  hits: number;
+  client_errors: number;
+  server_errors: number;
+  last_error_at: string;
+  last_status: number;
+}
+
+export interface AnalyticsErrors {
+  window: AnalyticsWindow;
+  routes: AnalyticsErrorRoute[];
+}
+
+export type HeatmapMetric = "hits" | "actions" | "visits";
+
+export interface AnalyticsHeatmap {
+  window: AnalyticsWindow;
+  metric: HeatmapMetric;
+  cells: { weekday: number; hour: number; count: number }[];
+}
+
+function analyticsPath(endpoint: string, f: AnalyticsFilters, extra: Record<string, string> = {}): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...f, ...extra })) {
+    if (v) params.set(k, v);
+  }
+  const q = params.toString();
+  return `/admin/analytics/${endpoint}${q ? `?${q}` : ""}`;
+}
+
+export function getAnalyticsTraffic(identity: Identity, f: AnalyticsFilters): Promise<AnalyticsTraffic> {
+  return request(identity, "GET", analyticsPath("traffic", f));
+}
+
+export function getAnalyticsResources(identity: Identity, f: AnalyticsFilters): Promise<AnalyticsResources> {
+  return request(identity, "GET", analyticsPath("resources", f));
+}
+
+export function getAnalyticsFlow(identity: Identity, f: AnalyticsFilters): Promise<AnalyticsFlow> {
+  return request(identity, "GET", analyticsPath("flow", f));
+}
+
+export function getAnalyticsErrors(identity: Identity, f: AnalyticsFilters): Promise<AnalyticsErrors> {
+  return request(identity, "GET", analyticsPath("errors", f));
+}
+
+export function getAnalyticsHeatmap(identity: Identity, f: AnalyticsFilters, metric: HeatmapMetric): Promise<AnalyticsHeatmap> {
+  return request(identity, "GET", analyticsPath("heatmap", f, { metric }));
+}

@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, signInAs } from "../test/utils";
+import { rangeWindow } from "../analyticsRange";
+
+// The canvas charts can't draw in jsdom: each one renders as a list of its
+// series, so the tests can check what would be drawn.
+vi.mock("../components/EChart", () => ({
+  EChart: ({ option, label }: { option: { series?: { name?: string; data?: unknown[] }[] }; label: string }) => (
+    <div data-testid={`chart:${label}`}>
+      {(option.series ?? []).map((s, i) => (
+        <span key={i} data-series={s.name ?? String(i)}>{JSON.stringify(s.data ?? [])}</span>
+      ))}
+    </div>
+  ),
+}));
+
+import { Analytics } from "./Analytics";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const WINDOW = { from: "2026-12-12T00:00:00Z", to: "2026-12-12T03:00:00Z", step_seconds: 3600, time_zone: "Asia/Bangkok" };
+
+const TRAFFIC = {
+  window: WINDOW,
+  counting: { action_repeat_window_seconds: 300, visit_gap_seconds: 1800 },
+  totals: { hits: 1500, actions: 120, page_views: 40, visits: 25, visitors: 9, client_errors: 4, server_errors: 7,
+    unidentified_requests: 3, latency_ms_avg: 85, latency_ms_p95: 1400 },
+  points: [
+    { at: "2026-12-12T00:00:00Z", hits: 1000, actions: 100, page_views: 30, visits: 20, visitors: 8, client_errors: 4,
+      server_errors: 7, latency_ms_avg: 80, latency_ms_p95: 1300, response_bytes: 0, unidentified_requests: 3 },
+    { at: "2026-12-12T02:00:00Z", hits: 500, actions: 20, page_views: 10, visits: 5, visitors: 2, client_errors: 0,
+      server_errors: 0, latency_ms_avg: 90, latency_ms_p95: 200, response_bytes: 0, unidentified_requests: 0 },
+  ],
+};
+
+const RESOURCES = {
+  window: WINDOW, tier: "hour",
+  host: [{ at: "2026-12-12T00:00:00Z", cpu_percent_avg: 42, cpu_percent_max: 90, memory_bytes_avg: 1000, memory_bytes_max: 2000, memory_bytes_total: 8000 }],
+};
+
+const FLOW = {
+  window: WINDOW,
+  applications: [{ application_id: "a1", name: "packing", environment: "production", hits: 1500, actions: 120, visits: 25,
+    visitors: 9, server_errors: 7, last_used_at: "2026-12-12T02:30:00Z" }],
+  links: [{ visitor_id: "abcdef123456", application_id: "a1", name: "packing", environment: "production", actions: 50, visits: 4,
+    first_at: "2026-12-12T00:00:00Z", last_at: "2026-12-12T02:00:00Z" }],
+};
+
+const ERRORS = {
+  window: WINDOW,
+  routes: [{ application_id: "a1", name: "packing", environment: "production", service: "api", method: "POST", route: "/orders/:id",
+    hits: 30, client_errors: 0, server_errors: 7, last_error_at: "2026-12-12T00:40:00Z", last_status: 500 }],
+};
+
+const HEATMAP = { window: WINDOW, metric: "actions", cells: [{ weekday: 6, hour: 9, count: 100 }] };
+
+const OVERVIEW = {
+  generated_at: "2026-12-12T03:00:00Z", host: { available: false }, host_history: [], disk_used_percent: null,
+  traffic: [], traffic_window_seconds: 300,
+  applications: [
+    { id: "a2", name: "zeta", status: "running" },
+    { id: "a1", name: "packing", status: "running" },
+  ],
+};
+
+function routeFetch(overrides: Record<string, Response> = {}) {
+  return vi.fn((url: RequestInfo | URL) => {
+    const u = String(url);
+    for (const [k, v] of Object.entries(overrides)) if (u.includes(k)) return Promise.resolve(v.clone());
+    if (u.includes("/admin/overview")) return Promise.resolve(jsonResponse(OVERVIEW));
+    if (u.includes("/analytics/traffic")) return Promise.resolve(jsonResponse(TRAFFIC));
+    if (u.includes("/analytics/resources")) return Promise.resolve(jsonResponse(RESOURCES));
+    if (u.includes("/analytics/flow")) return Promise.resolve(jsonResponse(FLOW));
+    if (u.includes("/analytics/errors")) return Promise.resolve(jsonResponse(ERRORS));
+    if (u.includes("/analytics/heatmap")) return Promise.resolve(jsonResponse(HEATMAP));
+    return Promise.resolve(jsonResponse({}, 404));
+  });
+}
+
+function callsTo(fetchMock: ReturnType<typeof routeFetch>, endpoint: string): URL[] {
+  return fetchMock.mock.calls.map((c) => new URL(String(c[0]))).filter((u) => u.pathname.endsWith(endpoint));
+}
+
+describe("Analytics", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    signInAs();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the window's totals, the failing routes and each application's use", async () => {
+    vi.stubGlobal("fetch", routeFetch());
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+
+    const totals = await screen.findByRole("region", { name: "Totals for the window" });
+    expect(within(totals).getByText("120")).toBeInTheDocument(); // actions
+    expect(within(totals).getByText("40 page views")).toBeInTheDocument();
+    expect(within(totals).getByText("9 visitors")).toBeInTheDocument();
+    expect(within(totals).getByText("1,500")).toBeInTheDocument(); // hits
+    expect(within(totals).getByText("3 without a visitor")).toBeInTheDocument();
+    expect(within(totals).getByText("1.4 s")).toBeInTheDocument(); // p95
+    expect(screen.getByText("POST /api/orders/:id")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "packing" }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("asks every endpoint for the same window and filters, and fills the gaps in a series", async () => {
+    const fetchMock = routeFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    await screen.findByRole("region", { name: "Totals for the window" });
+
+    const [t] = callsTo(fetchMock, "/traffic");
+    for (const ep of ["/resources", "/flow", "/errors", "/heatmap"]) {
+      const [u] = callsTo(fetchMock, ep);
+      expect(u.searchParams.get("from")).toBe(t.searchParams.get("from"));
+      expect(u.searchParams.get("to")).toBe(t.searchParams.get("to"));
+    }
+    // The default is the last 7 days.
+    const span = Date.parse(t.searchParams.get("to")!) - Date.parse(t.searchParams.get("from")!);
+    expect(Math.round(span / 3_600_000)).toBe(168);
+
+    // Three hourly buckets in the window; the 01:00 one had no traffic and
+    // is drawn as a zero, not skipped.
+    const series = within(screen.getByTestId("chart:actions over time")).getByText(/\[/);
+    expect(JSON.parse(series.textContent!)).toEqual([100, 0, 20]);
+  });
+
+  it("narrows everything to one application, and draws its resources rather than the host's", async () => {
+    const fetchMock = routeFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    await screen.findByRole("region", { name: "Totals for the window" });
+
+    const select = screen.getByRole("combobox", { name: /Application/ });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["All applications", "packing", "zeta"]);
+    await userEvent.selectOptions(select, "a1");
+
+    await vi.waitFor(() => expect(callsTo(fetchMock, "/traffic").some((u) => u.searchParams.get("application") === "a1")).toBe(true));
+    for (const ep of ["/resources", "/flow", "/errors"]) {
+      expect(callsTo(fetchMock, ep).some((u) => u.searchParams.get("application") === "a1")).toBe(true);
+    }
+    expect(await screen.findByText(/Of packing; 100% is one core/)).toBeInTheDocument();
+  });
+
+  it("switches the traffic chart between actions, visits and hits", async () => {
+    vi.stubGlobal("fetch", routeFetch());
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    await screen.findByRole("region", { name: "Totals for the window" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Hits" }));
+    const series = within(screen.getByTestId("chart:hits over time")).getByText(/\[/);
+    expect(JSON.parse(series.textContent!)).toEqual([1000, 0, 500]);
+  });
+
+  it("tells someone who isn't an administrator so", async () => {
+    vi.stubGlobal("fetch", routeFetch({ "/analytics/": jsonResponse({ error: { code: "forbidden", message: "no" } }, 403) }));
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    expect(await screen.findByText("Only platform administrators can see analytics.")).toBeInTheDocument();
+  });
+});
+
+describe("rangeWindow", () => {
+  const now = new Date("2026-12-12T10:30:00");
+
+  it("starts today at local midnight", () => {
+    const w = rangeWindow("today", now, { from: "", to: "" })!;
+    expect(new Date(w.from).getHours()).toBe(0);
+    expect(new Date(w.from).getDate()).toBe(12);
+    expect(w.to).toBe(now.toISOString());
+  });
+
+  it("includes the custom range's last day, and refuses one that ends before it starts", () => {
+    const w = rangeWindow("custom", now, { from: "2026-12-01", to: "2026-12-03" })!;
+    expect(new Date(w.to).getDate()).toBe(4);
+    expect(rangeWindow("custom", now, { from: "2026-12-03", to: "2026-12-01" })).toBeNull();
+    expect(rangeWindow("custom", now, { from: "", to: "2026-12-01" })).toBeNull();
+  });
+});

@@ -783,3 +783,69 @@ things no check would have: the latency tile wrapped mid-value, and a
 single minute of traffic drew a full-width solid bar that read as a trend
 it wasn't. Sub-values now sit on their own line, and a bar's width is
 capped so one minute draws one bar.
+
+### Analytics (administrators), verified for real
+
+**Analytics** (`/analytics`, administrators only) replaces the Dashboard
+in the menu. It is the history view over the Platform API's
+`/admin/analytics/*`; how traffic is counted (actions, visits, visitors)
+is the API's, in `services/platform-api/internal/domain/analytics_query.go`.
+The old live Dashboard is still at `/dashboard`, linked as **Live view**,
+because suspending and resuming an application lives there.
+
+**Filters.** One row of filters scopes everything on the page, so the
+numbers always agree:
+- a time range: today, 24 hours, 7, 30 or 90 days, or custom days;
+- an application;
+- an environment.
+
+**What the page shows:**
+- **Totals:** actions with page views, visits with visitors, hits with
+  requests that had no visitor, 5xx with 4xx, and p95 with mean response
+  time.
+- **Traffic over time:** actions, visits or hits, zoomable.
+- **Errors:** 5xx and 4xx over time, and the routes that fail.
+- **CPU and memory:** the host's, or the application's when one is
+  picked. They are two charts on the same time axis, never one chart with
+  two scales.
+- **Compare:** a scatter of CPU or memory against traffic, or memory
+  against CPU, with one dot per bucket.
+- **When it's busy:** a weekday × hour heatmap in the browser's time zone.
+- **Who uses what:** a Sankey of the busiest 20 visitor → application
+  pairs.
+- **Applications:** a table of each application's use.
+- **The numbers behind the charts:** a table of every bucket.
+
+**How it's built:**
+- **ECharts:** charts are drawn with ECharts (`src/components/EChart.tsx`),
+  and only the chart types used are registered.
+- **Lazy loading:** the page is loaded lazily, so ECharts (the page's
+  chunk is 666 kB, 221 kB gzipped) is fetched only when someone opens
+  Analytics. The main bundle didn't grow.
+- **Colours:** they follow the dataviz reference palette:
+  - one hue per series, in fixed order;
+  - status red and amber for 5xx and 4xx, always with their labels;
+  - a single-hue blue ramp for the heatmap.
+
+**Verified:**
+- `src/pages/Analytics.test.tsx` checks:
+  - the totals;
+  - that every endpoint is asked for the same window;
+  - that a bucket with no traffic is drawn as a zero rather than skipped;
+  - that filtering by application reaches every endpoint and switches
+    CPU and memory to the application's;
+  - the count toggle;
+  - the administrator-only message;
+  - the date-range arithmetic.
+- The page was rendered for real through the local gateway build with a
+  week of seeded traffic, and screenshotted with Playwright. There were no
+  console errors.
+- That render found two problems, both fixed:
+  - **Empty Errors chart.** It showed nothing despite 82 server errors,
+    because a week is 672 buckets and bars that thin vanish. It now draws
+    lines.
+  - **Crowded Sankey.** At 40 visitor → application pairs, the labels ran
+    into each other. It now shows 20.
+
+**Not verified:** the page has not been viewed against the LAN host's real
+traffic.
