@@ -298,6 +298,7 @@ func main() {
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		Authenticator:      authenticator,
 		Admin:              adminHandler,
+		Analytics:          httpapi.NewAnalyticsHandler(service.NewAnalyticsService(postgres.NewAnalyticsRepo(pool), admins, cfg.BackupLocation)),
 		Policy:             policyHandler,
 		Applications:       httpapi.NewApplicationHandler(applicationService),
 		Departments:        httpapi.NewDepartmentHandler(departmentRepo),

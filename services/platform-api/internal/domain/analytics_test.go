@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRouteTemplate(t *testing.T) {
@@ -51,6 +52,28 @@ func TestClassifyRequest(t *testing.T) {
 	for _, c := range cases {
 		if got := ClassifyRequest(c.method, c.path, c.h); got != c.want {
 			t.Errorf("%s %s: %q, want %q", c.method, c.path, got, c.want)
+		}
+	}
+}
+
+func TestChooseAnalyticsStep(t *testing.T) {
+	cases := []struct {
+		window, requested, want time.Duration
+		err                     bool
+	}{
+		{time.Hour, 0, time.Minute, false},
+		{24 * time.Hour, 0, 5 * time.Minute, false},      // 1440 one-minute buckets is too many
+		{7 * 24 * time.Hour, 0, 15 * time.Minute, false}, // 672
+		{30 * 24 * time.Hour, 0, time.Hour, false},       // 720
+		{400 * 24 * time.Hour, 0, 24 * time.Hour, false}, // 400
+		{24 * time.Hour, time.Hour, time.Hour, false},    // asked for, and fits
+		{30 * 24 * time.Hour, time.Minute, 0, true},      // 43200 points
+		{24 * time.Hour, 7 * time.Minute, 0, true},       // not a step the history uses
+	}
+	for _, c := range cases {
+		got, err := ChooseAnalyticsStep(c.window, c.requested)
+		if (err != nil) != c.err || got != c.want {
+			t.Errorf("ChooseAnalyticsStep(%s, %s) = %s, %v; want %s, error %v", c.window, c.requested, got, err, c.want, c.err)
 		}
 	}
 }

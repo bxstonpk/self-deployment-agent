@@ -2088,8 +2088,9 @@ deleting the application leaves no container behind.
 
 Collection for the history view: traffic over any past window, CPU and
 memory against traffic, errors, and which visitor used which
-application. This part only collects; the API and the Portal page that
-read it are the next steps.
+application. Collection and the administrators' API that reads it (see
+**Reading it** below) are built; the Portal page that shows it is the
+next step.
 
 ### What is stored
 
@@ -2218,6 +2219,105 @@ this.
     time. The LAN host's 1.5 million should take a few seconds, once.
 - The five purge statements ran without error, inside a transaction that
   was rolled back.
+
+### Reading it: `/admin/analytics/*`
+
+For `PLATFORM_ADMIN_EMAILS` only; anyone else gets `403`.
+
+**Filters.** Every endpoint takes the same ones:
+
+| Filter | Meaning | Default |
+|---|---|---|
+| `from`, `to` | RFC3339 times; the window may be at most 400 days | the last 24 hours |
+| `step` | bucket size: `1m 5m 15m 1h 3h 6h 24h` | the smallest step that keeps a series at 1,000 points or fewer |
+| `application` | an application id | all applications |
+| `environment` | `dev` or `production` | both |
+| `tz` | where days and hours are counted | `BACKUP_TIMEZONE`, which is Asia/Bangkok |
+
+Every answer starts with the `window` it actually used, including the
+step and zone. Buckets of a day or more start at local midnight.
+
+| Endpoint | Answers |
+|---|---|
+| `GET /admin/analytics/traffic` | Per bucket and for the window: `hits`, `actions`, `page_views`, `visits`, `visitors`, `client_errors` (4xx), `server_errors` (5xx), mean and p95 latency, bytes, `unidentified_requests`. Empty buckets are left out, not zeros. |
+| `GET /admin/analytics/resources` | The host's CPU and memory and, with `application`, the application's. Each comes from the per-minute roll-ups for steps under an hour and the per-hour ones otherwise (`tier`). An application's services are added together each period, then periods averaged. Same buckets as traffic, so the two line up point for point (CPU against traffic). |
+| `GET /admin/analytics/flow` | Each application's hits, actions, visits, visitors, server errors and last use, busiest first, plus `links`: which visitor used which application (browsers only, at most 500). |
+| `GET /admin/analytics/errors` | Routes that answered 4xx or 5xx: counts, the last status and when, server errors first (at most 100). |
+| `GET /admin/analytics/heatmap?metric=hits\|actions\|visits` | Counts by weekday (0 = Sunday) and hour, in `tz`. |
+
+**How traffic is counted** (`domain/analytics_query.go`; one SQL head,
+`scoredEvents`, used by every query):
+
+- **Hits:** every request, assets and probes included. This is what the
+  server handled.
+- **Actions:** page views and API calls, counted with these rules:
+  - A GET or HEAD of the same route by the same visitor within **5
+    minutes** of the previous one continues the same action. A tab polling
+    every minute is one action, not sixty.
+  - A POST, PUT or DELETE is always an action.
+- **Visits:** a visitor's stretch of use of one application, ending after
+  **30 minutes** without a page view or API call.
+- **Visitors:** distinct browsers. A client that keeps no cookies (a new
+  id per request, only API calls) is never a visitor or a visit. It still
+  counts as hits and actions, and as `unidentified_requests`.
+- **Before the window:** the window is read 30 minutes further back, so
+  an action or visit that began before `from` isn't counted again at the
+  start of the window.
+
+**Speed.** Traffic is counted from the raw requests with one pass of
+window functions. A first version joined the scored rows back to
+themselves and ran for over 10 minutes on a million rows; it was found
+while timing this and rewritten. On the local stack, a million generated
+requests over 90 days (about 1.5 times today's real traffic) take **8.4
+s** for the traffic query. That is fine for a page, not for something
+that refreshes every few seconds. If it becomes slow, the next step is a
+per-minute roll-up of actions and visits.
+
+**Not audited.** Reading analytics writes no audit entry, like the
+dashboard's `/admin/overview`.
+
+### Verifying the API
+
+`scripts/verify_analytics_api.py`. It restarts platform-api with a
+fresh administrator, and restarts it again without one at the end.
+
+**How it works.** It writes a known set of requests and readings for a
+new application into a past hour (Monday 2026-01-05, 09:00–12:00
+Bangkok) and checks every number. The set includes:
+
+- a browser whose first page view came 2 minutes before the window;
+- that browser polling one route, POSTing, then returning after 49 idle
+  minutes;
+- a second browser with a 404;
+- two cookie-less clients;
+- a probe.
+
+**Results.** All checks passed:
+
+- **Traffic:**
+  - 15 hits, 9 actions, 3 page views, 2 visits, 2 visitors, one 4xx, one
+    5xx, 3 unidentified requests;
+  - per hour, 14 / 8 / 1 visit at 09:00 and 1 / 1 / 1 at 10:00. The first
+    browser's visit and page view that began before the window were not
+    counted again;
+  - an empty hour has no bucket;
+  - p95 latency is 378 ms against a mean of 85 ms, over page views and
+    API calls only.
+- **Resources:** two services' minutes `(10+5, 20+5)` CPU and `(150, 350)`
+  memory came back as 20 / 25 / 250 / 350. An hourly step read the hour
+  tier.
+- **Flow:** the browsers only, at 5 and 2 actions.
+- **Errors:** `POST /items` (500) above `GET /items/:id` (404).
+- **Heatmap:** `{Mon 09:00: 8, Mon 10:00: 1}` in Bangkok, and the same
+  hits two hours earlier in UTC.
+- **Access and filters:**
+  - the application's own owner got `403`;
+  - a backwards window, a `7m` step, an unknown zone and a `staging`
+    environment each got `400`;
+  - every endpoint, unfiltered, answered over the stack's real traffic;
+  - a 395-day window answered by the day.
+
+The seeded rows are deleted at the end.
 
 ## How signed approvals work (DEC-017)
 
