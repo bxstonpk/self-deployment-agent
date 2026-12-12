@@ -12,7 +12,6 @@ import { RegisterApplication } from "./pages/RegisterApplication";
 import { AuditLog } from "./pages/AuditLog";
 import { Notifications } from "./pages/Notifications";
 import { Reports } from "./pages/Reports";
-import { Dashboard } from "./pages/Dashboard";
 import { Departments } from "./pages/Departments";
 import { Standards } from "./pages/Standards";
 import { Approvals } from "./pages/Approvals";
@@ -299,14 +298,8 @@ function App() {
             </RequireIdentity>
           }
         />
-        <Route
-          path="/dashboard"
-          element={
-            <RequireIdentity>
-              <Dashboard />
-            </RequireIdentity>
-          }
-        />
+        {/* The old live Dashboard is part of Analytics now; old links land there. */}
+        <Route path="/dashboard" element={<Navigate to="/analytics" replace />} />
         <Route path="/register" element={<Register />} />
         <Route
           path="/device"

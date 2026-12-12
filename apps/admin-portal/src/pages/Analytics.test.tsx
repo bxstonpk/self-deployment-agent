@@ -62,8 +62,10 @@ const OVERVIEW = {
   generated_at: "2026-12-12T03:00:00Z", host: { available: false }, host_history: [], disk_used_percent: null,
   traffic: [], traffic_window_seconds: 300,
   applications: [
-    { id: "a2", name: "zeta", status: "running" },
-    { id: "a1", name: "packing", status: "running" },
+    { id: "a2", name: "zeta", status: "running", department: "", owner_email: "", environments: "production", instances: 0,
+      cpu_percent: 0, memory_bytes: 0, requests: 0, errors: 0, latency_ms_avg: 0, url: "", hold: null },
+    { id: "a1", name: "packing", status: "running", department: "", owner_email: "", environments: "production", instances: 0,
+      cpu_percent: 0, memory_bytes: 0, requests: 0, errors: 0, latency_ms_avg: 0, url: "", hold: null },
   ],
 };
 
@@ -123,9 +125,9 @@ describe("Analytics", () => {
       expect(u.searchParams.get("from")).toBe(t.searchParams.get("from"));
       expect(u.searchParams.get("to")).toBe(t.searchParams.get("to"));
     }
-    // The default is the last 7 days.
+    // The default is the last 24 hours.
     const span = Date.parse(t.searchParams.get("to")!) - Date.parse(t.searchParams.get("from")!);
-    expect(Math.round(span / 3_600_000)).toBe(168);
+    expect(Math.round(span / 3_600_000)).toBe(24);
 
     // Three hourly buckets in the window; the 01:00 one had no traffic and
     // is drawn as a zero, not skipped.
@@ -147,7 +149,32 @@ describe("Analytics", () => {
     for (const ep of ["/resources", "/flow", "/errors"]) {
       expect(callsTo(fetchMock, ep).some((u) => u.searchParams.get("application") === "a1")).toBe(true);
     }
-    expect(await screen.findByText(/Of packing; 100% is one core/)).toBeInTheDocument();
+    expect(await screen.findByText(/Of packing, both as a share of the server/)).toBeInTheDocument();
+  });
+
+  it("draws CPU and memory on one 0-100% scale: an application's CPU over the cores, memory over the server's", async () => {
+    const overview = { ...OVERVIEW, host: { available: true, cpu_count: 4, cpu_percent: 0, memory_used_bytes: 0,
+      memory_total_bytes: 8000, load_1: 0, load_5: 0, load_15: 0, uptime_seconds: 0, sampled_at: "2026-12-12T03:00:00Z" } };
+    const resources = { ...RESOURCES, application: [{ at: "2026-12-12T00:00:00Z", cpu_percent_avg: 200, cpu_percent_max: 400,
+      memory_bytes_avg: 2000, memory_bytes_max: 3000, memory_bytes_total: 512 }] };
+    vi.stubGlobal("fetch", routeFetch({ "/admin/overview": jsonResponse(overview), "/analytics/resources": jsonResponse(resources) }));
+    renderWithProviders(<Analytics />, { route: "/analytics" });
+    await screen.findByRole("region", { name: "Totals for the window" });
+
+    // The host: CPU is already a share of the server; memory 1000 of 8000.
+    const host = screen.getByTestId("chart:CPU and memory over time");
+    expect(JSON.parse(within(host).getByText((_, el) => el?.getAttribute("data-series") === "CPU")!.textContent!)).toEqual([42, null, null]);
+    expect(JSON.parse(within(host).getByText((_, el) => el?.getAttribute("data-series") === "Memory")!.textContent!)).toEqual([12.5, null, null]);
+
+    // An application: 200% (two cores) of 4 cores is 50%; its memory is
+    // over the server's 8000, not its own 512 limit.
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Application/ }), "a1");
+    await screen.findByText(/Of packing/);
+    const app = screen.getByTestId("chart:CPU and memory over time");
+    await vi.waitFor(() =>
+      expect(JSON.parse(within(app).getByText((_, el) => el?.getAttribute("data-series") === "CPU")!.textContent!)).toEqual([50, null, null]));
+    expect(JSON.parse(within(app).getByText((_, el) => el?.getAttribute("data-series") === "CPU peak")!.textContent!)).toEqual([100, null, null]);
+    expect(JSON.parse(within(app).getByText((_, el) => el?.getAttribute("data-series") === "Memory")!.textContent!)).toEqual([25, null, null]);
   });
 
   it("switches the traffic chart between actions, visits and hits", async () => {
@@ -169,6 +196,11 @@ describe("Analytics", () => {
 
 describe("rangeWindow", () => {
   const now = new Date("2026-12-12T10:30:00");
+
+  it("reaches back one hour for the shortest range", () => {
+    const w = rangeWindow("1h", now, { from: "", to: "" })!;
+    expect(Date.parse(w.to) - Date.parse(w.from)).toBe(3_600_000);
+  });
 
   it("starts today at local midnight", () => {
     const w = rangeWindow("today", now, { from: "", to: "" })!;

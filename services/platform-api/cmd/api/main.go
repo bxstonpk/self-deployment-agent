@@ -354,7 +354,8 @@ func main() {
 	go runMetricsSampler(ctx, metricsService, cfg.MetricsSampleInterval)
 	go runHostSampler(ctx, hostSampler, 5*time.Second)
 	// Readings folded into per-minute and per-hour rows, each tier purged
-	// at its own retention: once at start, then every 5 minutes.
+	// at its own retention: once at start, then every minute, so the
+	// Analytics page's per-minute CPU and memory trail now by a minute.
 	rollup := service.NewMetricsRollupService(metricRepo, service.MetricsRetention{
 		Raw: cfg.MetricsRawRetention, Minutes: cfg.MetricsMinuteRetention, Requests: cfg.RequestEventRetention,
 	})
@@ -365,7 +366,7 @@ func main() {
 		} else if n > 0 {
 			log.Printf("metrics history: purged %d row(s) past retention", n)
 		}
-		runEvery(ctx, "metrics history", 5*time.Minute, rollup.Sweep, "purged %d row(s) past retention")
+		runEvery(ctx, "metrics history", time.Minute, rollup.Sweep, "purged %d row(s) past retention")
 	}()
 	go runHealthSweeper(ctx, healthService, cfg.HealthSweepInterval)
 	go runDevCopySweeper(ctx, devCopyService, time.Minute)

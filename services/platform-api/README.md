@@ -2134,7 +2134,7 @@ next step.
   sampler sweep from the host sampler, which until now kept only 15
   minutes in memory.
 - **Roll-ups: `resource_minutes`/`resource_hours` and `host_minutes`/`host_hours`.**
-  - **Schedule:** made every 5 minutes (and at start) from the raw
+  - **Schedule:** made every minute (and at start) from the raw
     readings: count, average and maximum CPU and memory.
   - **Which periods:** only completed minutes and hours are rolled up. Each
     run recomputes from 5 minutes before the last rolled-up minute, so

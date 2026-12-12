@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useIdentity } from "../context/IdentityContext";
 import {
@@ -8,7 +8,7 @@ import {
   getAnalyticsHeatmap,
   getAnalyticsResources,
   getAnalyticsTraffic,
-  type AdminApplication,
+  type AdminOverview,
   type AnalyticsErrors,
   type AnalyticsFilters,
   type AnalyticsFlow,
@@ -20,8 +20,9 @@ import {
 } from "../api/client";
 import { ApiError } from "../api/types";
 import { EChart, type EChartOption } from "../components/EChart";
+import { LiveApplications, LiveTiles } from "../components/LiveNow";
 import { formatBytes } from "../format";
-import { rangeWindow, type RangeKey } from "../analyticsRange";
+import { HISTORY_REFRESH_MS, rangeWindow, type RangeKey } from "../analyticsRange";
 
 // The administrators' history view: traffic counted the way people use the
 // applications (actions and visits, not every file a page loads), CPU and
@@ -29,6 +30,13 @@ import { rangeWindow, type RangeKey } from "../analyticsRange";
 // the platform is busy. Everything below the filter row answers the same
 // window, so the numbers always agree. What each count means is the
 // Platform API's (domain/analytics_query.go); the page only draws it.
+//
+// It is live too: the host and every application right now (refreshed
+// every 5 seconds, with Suspend/Resume), and the history charts re-read on
+// their own while the window ends now, more often the shorter it is.
+// Nothing refreshes while the tab is hidden or the page is paused.
+
+const LIVE_REFRESH_MS = 5_000;
 
 // Chart colours (the dataviz reference palette): one hue per series,
 // assigned in fixed order; 4xx/5xx wear the status colours because they
@@ -43,6 +51,7 @@ const GRID = "#e7e7e7";
 const AXIS = "#c2c2c2";
 
 const RANGES: { key: RangeKey; label: string }[] = [
+  { key: "1h", label: "1 hour" },
   { key: "today", label: "Today" },
   { key: "24h", label: "24 hours" },
   { key: "7d", label: "7 days" },
@@ -131,14 +140,16 @@ function byBucket<T extends { at: string }>(points: T[]): Map<number, T> {
 
 export function Analytics() {
   const { identity } = useIdentity();
-  const [range, setRange] = useState<RangeKey>("7d");
+  const [range, setRange] = useState<RangeKey>("24h");
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [application, setApplication] = useState("");
   const [environment, setEnvironment] = useState<"" | "dev" | "production">("");
   const [count, setCount] = useState<CountKey>("actions");
   const [compare, setCompare] = useState<CompareKey>("cpu-traffic");
   const [heatMetric, setHeatMetric] = useState<HeatmapMetric>("actions");
-  const [apps, setApps] = useState<AdminApplication[]>([]);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
   const [traffic, setTraffic] = useState<AnalyticsTraffic | null>(null);
   const [resources, setResources] = useState<AnalyticsResources | null>(null);
   const [flow, setFlow] = useState<AnalyticsFlow | null>(null);
@@ -149,6 +160,8 @@ export function Analytics() {
   const [forbidden, setForbidden] = useState(false);
   const [showTables, setShowTables] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // A refresh the page made by itself redraws in place, without dimming.
+  const quietRef = useRef(false);
 
   const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const filters = useMemo<AnalyticsFilters | null>(() => {
@@ -159,20 +172,50 @@ export function Analytics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, custom, application, environment, tz, reloadKey]);
 
-  // The application list, for the filter: every application, by name.
-  useEffect(() => {
+  // Right now: the host and every application. Also the application list
+  // for the filter.
+  const loadLive = useCallback(() => {
     if (!identity) return;
     getAdminOverview(identity)
-      .then((o) => setApps([...o.applications].sort((a, b) => a.name.localeCompare(b.name))))
+      .then((o) => {
+        setOverview(o);
+        setLiveError(null);
+      })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 403) setForbidden(true);
+        else setLiveError(err instanceof Error ? err.message : String(err));
       });
   }, [identity]);
+
+  useEffect(() => {
+    loadLive();
+    if (paused) return;
+    const t = setInterval(() => !document.hidden && loadLive(), LIVE_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [loadLive, paused]);
+
+  // The history, re-read while its window ends now.
+  useEffect(() => {
+    const every = HISTORY_REFRESH_MS[range];
+    if (paused || !every) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      quietRef.current = true;
+      setReloadKey((k) => k + 1);
+    }, every);
+    return () => clearInterval(t);
+  }, [range, paused]);
+
+  const apps = useMemo(
+    () => [...(overview?.applications ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
+    [overview],
+  );
 
   const load = useCallback(() => {
     if (!identity || !filters) return;
     let cancelled = false;
-    setLoading(true);
+    if (!quietRef.current) setLoading(true);
+    quietRef.current = false;
     Promise.all([
       getAnalyticsTraffic(identity, filters),
       getAnalyticsResources(identity, filters),
@@ -255,41 +298,59 @@ export function Analytics() {
     };
   }, [traffic, axisTimes, axisLabels]);
 
-  // CPU and memory are different units: two charts on one time axis, never
-  // one chart with two scales.
+  // CPU and memory on one chart, both as a share of the server (0-100%),
+  // so they compare on one scale: the host's CPU is already a share of all
+  // its cores; an application's (100% = one core) is divided by the cores,
+  // and memory is divided by the server's memory. The tooltip keeps the
+  // amounts.
   const resourceSeries = useMemo(
     () => (resources ? (application ? resources.application ?? [] : resources.host) : []),
     [resources, application],
   );
   const whose = application ? apps.find((a) => a.id === application)?.name ?? "the application" : "the platform host";
-  const resourceOption = useCallback(
-    (kind: "cpu" | "memory"): EChartOption | null => {
-      if (!resources || !traffic) return null;
-      const pts = byBucket(resourceSeries);
-      const pick = (p: AnalyticsResourcePoint | undefined, which: "avg" | "max") =>
-        p == null ? null : kind === "cpu" ? (which === "avg" ? p.cpu_percent_avg : p.cpu_percent_max) : which === "avg" ? p.memory_bytes_avg : p.memory_bytes_max;
-      return {
-        animation: false,
-        grid: { left: 64, right: 24, top: 36, bottom: 40 },
-        legend: { top: 0, left: 0, textStyle: { color: INK_2 } },
-        tooltip: {
-          ...baseTooltip, trigger: "axis",
-          valueFormatter: (v: number) => (v == null ? "—" : kind === "cpu" ? `${v.toFixed(1)}%` : formatBytes(v)),
-        },
-        xAxis: { ...baseAxis, type: "category", data: axisLabels, boundaryGap: false },
-        yAxis: {
-          ...baseAxis, type: "value",
-          axisLabel: { color: INK_2, formatter: (v: number) => (kind === "cpu" ? `${v}%` : formatBytes(v)) },
-        },
-        dataZoom: [{ type: "inside" }],
-        series: [
-          lineSeries("Average", axisTimes.map((t) => pick(pts.get(Date.parse(t)), "avg")), SERIES[0]),
-          lineSeries("Peak", axisTimes.map((t) => pick(pts.get(Date.parse(t)), "max")), SERIES[1]),
-        ],
-      };
-    },
-    [resources, traffic, resourceSeries, axisTimes, axisLabels],
-  );
+  const cores = overview?.host.cpu_count || 1;
+  const hostMemory = useMemo(() => {
+    const fromHistory = Math.max(0, ...(resources?.host ?? []).map((p) => p.memory_bytes_total));
+    return overview?.host.memory_total_bytes || fromHistory;
+  }, [overview, resources]);
+  const resourceOption = useMemo<EChartOption | null>(() => {
+    if (!resources || !traffic) return null;
+    const pts = byBucket(resourceSeries);
+    const cpuShare = (v: number) => (application ? v / cores : v);
+    const memShare = (p: AnalyticsResourcePoint) => {
+      const total = application ? hostMemory : p.memory_bytes_total || hostMemory;
+      return total > 0 ? (100 * p.memory_bytes_avg) / total : null;
+    };
+    const round = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
+    const at = (t: string) => pts.get(Date.parse(t));
+    const amount = (seriesName: string, i: number) => {
+      const p = at(axisTimes[i]);
+      if (!p) return "";
+      if (seriesName.startsWith("Memory")) return ` (${formatBytes(p.memory_bytes_avg)})`;
+      const v = seriesName.includes("peak") ? p.cpu_percent_max : p.cpu_percent_avg;
+      return application ? ` (${v.toFixed(0)}% of one core)` : "";
+    };
+    return {
+      animation: false,
+      grid: { left: 56, right: 24, top: 36, bottom: 40 },
+      legend: { top: 0, left: 0, textStyle: { color: INK_2 } },
+      tooltip: {
+        ...baseTooltip, trigger: "axis", axisPointer: { type: "line", lineStyle: { color: AXIS } },
+        formatter: (items: { seriesName: string; dataIndex: number; value: number | null; marker: string; axisValue: string }[]) =>
+          [items[0]?.axisValue ?? "", ...items.map((it) =>
+            `${it.marker}${it.seriesName}: <b>${it.value == null ? "—" : `${it.value}%`}</b>${amount(it.seriesName, it.dataIndex)}`)].join("<br/>"),
+      },
+      xAxis: { ...baseAxis, type: "category", data: axisLabels, boundaryGap: false },
+      yAxis: { ...baseAxis, type: "value", min: 0, max: 100, axisLabel: { color: INK_2, formatter: "{value}%" } },
+      dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 8, borderColor: GRID }],
+      series: [
+        lineSeries("CPU", axisTimes.map((t) => { const p = at(t); return p ? round(cpuShare(p.cpu_percent_avg)) : null; }), SERIES[0]),
+        { ...lineSeries("CPU peak", axisTimes.map((t) => { const p = at(t); return p ? round(cpuShare(p.cpu_percent_max)) : null; }), SERIES[0]),
+          lineStyle: { width: 1, color: SERIES[0], type: "dashed" } },
+        lineSeries("Memory", axisTimes.map((t) => { const p = at(t); return p ? round(memShare(p)) : null; }), SERIES[1]),
+      ],
+    };
+  }, [resources, traffic, resourceSeries, axisTimes, axisLabels, application, cores, hostMemory]);
 
   // Each bucket is one dot: traffic and resources share their buckets.
   const compareOption = useMemo<EChartOption | null>(() => {
@@ -396,23 +457,38 @@ export function Analytics() {
   const tot = traffic?.totals;
   const trafficByBucket = byBucket(traffic?.points ?? []);
   const resourcesByBucket = byBucket(resourceSeries);
-  const cpuOption = resourceOption("cpu");
-  const memOption = resourceOption("memory");
 
   return (
     <div className="page analytics">
       <div className="page-header">
         <div>
           <h1>Analytics</h1>
-          <p className="hint">How the applications are used over time, what that costs the server, and where it goes wrong.</p>
+          <p className="hint">The platform right now, how the applications are used over time, what that costs the server, and where it goes wrong.</p>
         </div>
         <div className="dash-controls">
-          <Link to="/dashboard" className="button-link">Live view</Link>
-          <button type="button" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+          {overview && (
+            <span className="dash-updated">
+              {paused ? "Paused" : "Live"} · updated {new Date(overview.generated_at).toLocaleTimeString()}
+            </span>
+          )}
+          <button type="button" onClick={() => setPaused((p) => !p)}>
+            {paused ? "Resume" : "Pause"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              loadLive();
+              setReloadKey((k) => k + 1);
+            }}
+            disabled={loading}
+          >
             {loading ? "Loading…" : "Refresh"}
           </button>
         </div>
       </div>
+
+      {liveError && <div className="error-banner" role="alert">{liveError}</div>}
+      {overview && <LiveTiles data={overview} />}
 
       <section className="analytics-filters" aria-label="Filters">
         <div className="analytics-ranges" role="group" aria-label="Time range">
@@ -531,22 +607,17 @@ export function Analytics() {
             )}
           </section>
 
-          <div className="analytics-pair">
-            <section className="card">
-              <h2>CPU</h2>
-              <p className="hint">{`Of ${whose}; 100% is one core. ${resources?.tier === "hour" ? "Hourly" : "Per-minute"} readings.`}</p>
-              {resourceSeries.length === 0 ? (
-                <p className="hint">No readings in this window: nothing was running.</p>
-              ) : (
-                cpuOption && <EChart option={cpuOption} height={220} label="CPU over time" />
-              )}
-            </section>
-            <section className="card">
-              <h2>Memory</h2>
-              <p className="hint">{`Of ${whose}.`}</p>
-              {resourceSeries.length > 0 && memOption && <EChart option={memOption} height={220} label="Memory over time" />}
-            </section>
-          </div>
+          <section className="card">
+            <h2>CPU and memory</h2>
+            <p className="hint">
+              {`Of ${whose}, both as a share of the server: CPU of all ${cores} cores, memory of ${hostMemory > 0 ? formatBytes(hostMemory) : "its memory"}. ${resources?.tier === "hour" ? "Hourly" : "Per-minute"} readings; hover for the amounts.`}
+            </p>
+            {resourceSeries.length === 0 ? (
+              <p className="hint">No readings in this window: nothing was running.</p>
+            ) : (
+              resourceOption && <EChart option={resourceOption} height={280} label="CPU and memory over time" />
+            )}
+          </section>
 
           <section className="card">
             <div className="analytics-card-head">
@@ -588,7 +659,7 @@ export function Analytics() {
           </div>
 
           <section className="card">
-            <h2>Applications</h2>
+            <h2>Use in this window</h2>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -674,6 +745,9 @@ export function Analytics() {
           </section>
         </div>
       )}
+
+      {/* Outside the history: Suspend and Resume work even when it can't load. */}
+      {overview && <LiveApplications data={overview} identity={identity} onChanged={loadLive} />}
     </div>
   );
 }
