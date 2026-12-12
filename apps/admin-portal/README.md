@@ -786,16 +786,36 @@ capped so one minute draws one bar.
 
 ### Analytics (administrators), verified for real
 
-**Analytics** (`/analytics`, administrators only) replaces the Dashboard
-in the menu. It is the history view over the Platform API's
+**Analytics** (`/analytics`, administrators only) is both the live view
+and the history view. The old Dashboard is gone: its live part is now the
+top and bottom of this page (`src/components/LiveNow.tsx`), and
+`/dashboard` redirects here. The history is the Platform API's
 `/admin/analytics/*`; how traffic is counted (actions, visits, visitors)
 is the API's, in `services/platform-api/internal/domain/analytics_query.go`.
-The old live Dashboard is still at `/dashboard`, linked as **Live view**,
-because suspending and resuming an application lives there.
+
+**Live.**
+- **Right now** (top): the host's CPU, memory and disk, requests in the
+  latest minute, and what's running, from `/admin/overview` every
+  5 seconds.
+- **Applications now** (bottom): every application with what it uses now,
+  sortable and filterable, with the administrator's **Suspend** and
+  **Resume**. It sits outside the history, so it works even when the
+  history can't load.
+- **The history re-reads itself** while its window ends now: every
+  15 seconds for 1 hour, 30 seconds for today and 24 hours, 2 minutes for
+  7 days, and 10 minutes for 30 and 90 days. A custom range isn't
+  re-read. A refresh the page makes by itself redraws in place, without
+  dimming.
+- **Pause** stops both. Nothing refreshes while the browser tab is hidden.
+- **How fresh the charts are:** requests reach the history within the
+  metrics sampler's interval (15 s by default). Per-minute CPU and memory
+  are rolled up every minute (it was every 5 minutes), so they trail by
+  about a minute.
 
 **Filters.** One row of filters scopes everything on the page, so the
 numbers always agree:
-- a time range: today, 24 hours, 7, 30 or 90 days, or custom days;
+- a time range: 1 hour, today, 24 hours (the default), 7, 30 or 90 days,
+  or custom days;
 - an application;
 - an environment.
 
@@ -806,14 +826,19 @@ numbers always agree:
 - **Traffic over time:** actions, visits or hits, zoomable.
 - **Errors:** 5xx and 4xx over time, and the routes that fail.
 - **CPU and memory:** the host's, or the application's when one is
-  picked. They are two charts on the same time axis, never one chart with
-  two scales.
+  picked, on one chart with one 0–100% scale. Both are a share of the
+  server:
+  - CPU is a share of all its cores, so an application's CPU (100% = one
+    core) is divided by the core count;
+  - memory is a share of the server's memory, not of the application's
+    own limit.
+  - The tooltip keeps the amounts (GB, and an application's % of one core).
 - **Compare:** a scatter of CPU or memory against traffic, or memory
   against CPU, with one dot per bucket.
 - **When it's busy:** a weekday × hour heatmap in the browser's time zone.
 - **Who uses what:** a Sankey of the busiest 20 visitor → application
   pairs.
-- **Applications:** a table of each application's use.
+- **Use in this window:** a table of each application's use.
 - **The numbers behind the charts:** a table of every bucket.
 
 **How it's built:**
@@ -836,7 +861,21 @@ numbers always agree:
     CPU and memory to the application's;
   - the count toggle;
   - the administrator-only message;
-  - the date-range arithmetic.
+  - the date-range arithmetic;
+  - CPU and memory on one percentage scale: an application's 200% on four
+    cores is drawn as 50%, and its memory is a share of the server's, not
+    of its own limit.
+- `src/components/LiveNow.test.tsx` holds the old Dashboard's tests, now
+  run against this page: the host tiles, sorting, filtering, idle,
+  suspend with a reason, resume, and host readings unavailable. It also
+  checks two things:
+  - the live part is re-read every 5 seconds and stops when paused;
+  - the history is re-read every 30 seconds for 24 hours, and never for a
+    custom range.
+- The live behaviour was also rendered for real against the local stack.
+  In 32 seconds the page made 6 overview calls and re-read the history
+  once. `/dashboard` landed on `/analytics`, and there were no console
+  errors.
 - The page was rendered for real through the local gateway build with a
   week of seeded traffic, and screenshotted with Playwright. There were no
   console errors.
