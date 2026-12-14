@@ -15,6 +15,8 @@ type RouterConfig struct {
 	Analytics     *AnalyticsHandler
 	// Concerns: administrators' concerns about applications (DEC-034).
 	Concerns *ConcernHandler
+	// Schedules: scheduled runs (DEC-036).
+	Schedules *ScheduleHandler
 	Policy        *PolicyHandler
 	Departments   *DepartmentHandler
 	Validation    *ValidationHandler
@@ -164,6 +166,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			r.Get("/{id}/concerns", cfg.Concerns.ForApplication)
 			r.Post("/{id}/concerns/{concernId}/acknowledge", cfg.Concerns.Acknowledge)
 			r.Post("/{id}/concerns/{concernId}/fixed", cfg.Concerns.Fixed)
+		}
+		if cfg.Schedules != nil {
+			r.Get("/{id}/schedules", cfg.Schedules.List)
+			r.Post("/{id}/schedules/{name}/run", cfg.Schedules.Run)
 		}
 		if cfg.DevCopies != nil {
 			r.Post("/{id}/dev", cfg.DevCopies.Deploy)

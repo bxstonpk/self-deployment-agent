@@ -12,6 +12,7 @@ exception with an MCP ErrorCode).
 
 from __future__ import annotations
 
+import urllib.parse
 from typing import Any
 
 import httpx
@@ -55,7 +56,7 @@ _WRONG_STATE_CODES = {
 _POLICY_CODES = {"admin_hold", "blocked_by_admin_concern"}
 
 # Codes that genuinely are Section 8's narrower CONFLICT definition.
-_CONFLICT_CODES = {"build_in_flight", "deployment_in_flight", "name_taken", "in_flight"}
+_CONFLICT_CODES = {"build_in_flight", "deployment_in_flight", "name_taken", "in_flight", "schedule_running"}
 
 _STATUS_TO_CODE = {
     400: ErrorCode.VALIDATION_ERROR,
@@ -237,6 +238,16 @@ class PlatformClient:
     async def mark_concern_fixed(self, application_id: str, concern_id: str, note: str) -> dict[str, Any]:
         return await self._request(
             "POST", f"/applications/{application_id}/concerns/{concern_id}/fixed", json={"note": note}
+        )
+
+    # --- Scheduled runs (DEC-036) -------------------------------------------
+
+    async def get_schedules(self, application_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/applications/{application_id}/schedules")
+
+    async def run_schedule(self, application_id: str, name: str) -> dict[str, Any]:
+        return await self._request(
+            "POST", f"/applications/{application_id}/schedules/{urllib.parse.quote(name, safe='')}/run"
         )
 
     async def list_exceptions(self, application_id: str) -> list[dict[str, Any]]:

@@ -46,6 +46,7 @@ from .tools import (
     observability,
     ownership,
     reporting,
+    schedules,
 )
 
 
@@ -322,6 +323,28 @@ def build_server(client: PlatformClient, idempotency: IdempotencyStore) -> MCPSe
             audit("mark_admin_concern_fixed", params, application_id),
             concerns.mark_admin_concern_fixed(client, application_id, concern_id, note),
         )
+
+    @mcp.tool()
+    async def get_schedules(application_id: str) -> dict[str, Any]:
+        """The application's scheduled runs (deployment.yaml's schedules):
+        each schedule, when it runs next, and the latest runs with their
+        outcome (succeeded, failed, timed_out, skipped) and the start of
+        the application's answer. Schedules come from the running
+        deployment; production runs them on the clock, a dev copy only on
+        request (run_schedule). Pass the dev copy's id for its runs."""
+        params = {"application_id": application_id}
+        return await run(audit("get_schedules", params, application_id), schedules.get_schedules(client, application_id))
+
+    @mcp.tool()
+    async def run_schedule(application_id: str, name: str) -> dict[str, Any]:
+        """Run one of the application's schedules now: the platform wakes
+        the application and calls the schedule's endpoint, exactly as on
+        the clock. This is how a schedule is tried on the dev copy (pass
+        its id) before production. Returns at once with the run; call
+        get_schedules to see how it ended. Only the application's owners
+        can run it; one run of a schedule at a time."""
+        params = {"application_id": application_id, "name": name}
+        return await run(audit("run_schedule", params, application_id), schedules.run_schedule(client, application_id, name))
 
     @mcp.tool()
     async def request_exception(application_id: str, kind: str, subject: str, reason: str) -> dict[str, Any]:

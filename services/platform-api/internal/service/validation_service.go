@@ -248,7 +248,7 @@ func (s *ValidationService) checkSchema(app domain.Application) (domain.Validati
 		if strings.Contains(msg, "not found in type") {
 			return domain.ValidationCheck{
 				Name: "security_precheck", Status: domain.CheckFailed,
-				Details: []string{"deployment.yaml contains a field outside the approved application contract schema (app/services/database/scaling/resources/domain) — raw infrastructure configuration is never accepted: " + msg},
+				Details: []string{"deployment.yaml contains a field outside the approved application contract schema (app/services/database/scaling/resources/domain/schedules) — raw infrastructure configuration is never accepted: " + msg},
 			}, parsed, false
 		}
 		return domain.ValidationCheck{
@@ -279,6 +279,13 @@ func (s *ValidationService) checkSchema(app domain.Application) (domain.Validati
 	}
 	if vis := parsed.Domain.Visibility; vis != "" && vis != "internal" && vis != "external" {
 		problems = append(problems, fmt.Sprintf("domain.visibility %q must be \"internal\" or \"external\"", vis))
+	}
+	declared := make(map[string]bool, len(parsed.Services))
+	for name := range parsed.Services {
+		declared[name] = true
+	}
+	if _, bad := domain.ParseSchedules(parsed.Schedules, declared); len(bad) > 0 {
+		problems = append(problems, bad...)
 	}
 
 	if len(problems) > 0 {

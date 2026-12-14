@@ -87,6 +87,9 @@ type DeploymentService struct {
 	// concerns refuses production deployments while an administrator has
 	// a blocking concern about the application (DEC-034).
 	concerns BlockingConcerns
+	// schedules records the schedules each activated deployment declares
+	// (DEC-036).
+	schedules ScheduleRecorder
 	apps          ApplicationLifecycleRepository
 	owners        ApplicationOwnerRepository
 	builds        BuildRepository
@@ -154,6 +157,15 @@ type BlockingConcerns interface {
 // SetConcerns refuses production deployments, and their approval, while
 // an administrator has a blocking concern about the application (DEC-034).
 func (s *DeploymentService) SetConcerns(c BlockingConcerns) { s.concerns = c }
+
+// ScheduleRecorder keeps an activated deployment's schedules (DEC-036).
+type ScheduleRecorder interface {
+	Record(ctx context.Context, deploymentID, applicationID string, parsed domain.DeploymentYAML) error
+}
+
+// SetSchedules records each activated deployment's schedules, so the
+// platform's clock follows what is running.
+func (s *DeploymentService) SetSchedules(r ScheduleRecorder) { s.schedules = r }
 
 // SetDevCopies lets dev copies deploy without approval, and production
 // deployments take their data from them.
@@ -560,6 +572,11 @@ func (s *DeploymentService) deployAndActivate(ctx context.Context, app domain.Ap
 	var parsed domain.DeploymentYAML
 	if err := yaml.NewDecoder(bytes.NewReader([]byte(app.DeploymentYAMLDraft))).Decode(&parsed); err != nil {
 		return s.markDeploymentFailed(ctx, app, deployment, fmt.Sprintf("deployment.yaml no longer parses: %v", err))
+	}
+	if s.schedules != nil {
+		if err := s.schedules.Record(ctx, deployment.ID, app.ID, parsed); err != nil {
+			return s.markDeploymentFailed(ctx, app, deployment, fmt.Sprintf("deployment.yaml's %v", err))
+		}
 	}
 
 	deployment, err := s.deployments.SetStatus(ctx, deployment.ID, domain.DeploymentDeploying)

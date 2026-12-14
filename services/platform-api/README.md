@@ -505,16 +505,32 @@ traffic path, not a platform management endpoint.
      LAN host the 38 containers were removed by hand before this change, so
      the sweep's first run there has nothing to remove.
 
-**A documented race, not a hidden one:** the idle sweeper and a concurrent
-cold-start aren't coordinated by a shared lock (see the comment on
-`ScaleService.coldStart` for why that would actually be wrong — singleflight
-sharing one result across *different* intended operations is unsafe here).
-The actual data-safety guard is a compare-and-swap in
-`ServiceRuntimeStateRepo.ClearContainer`: it only clears a row if
-`container_id` still matches what the sweeper observed, so a concurrent
-cold-start's new container can never be silently lost from the database —
-worst case is a narrow, logged window where a request lands right at a
-sweep boundary.
+**The idle sweep and a request can't both win (fixed 2026-12-14).** They
+aren't coordinated by a shared lock (see the comment on
+`ScaleService.coldStart` for why that would be wrong: singleflight sharing
+one result across *different* intended operations is unsafe here). Two
+single-row `UPDATE`s on `service_runtime_state` decide instead:
+- `EnsureRunning` touches the service and reads its port in one statement
+  (`TouchRunning`), only while it has a container.
+- The sweep **claims** an idle service before stopping it (`ClaimIdle`).
+  The claim clears the container only if it is still the one listed and
+  `last_active_at` is still older than the idle cutoff.
+
+Postgres serializes the two on the row. If the touch lands first, the
+claim fails and the container keeps running. If the claim lands first, the
+touch finds no container and the request cold-starts a new one.
+
+Before this, the sweep stopped the container first and cleared the state
+afterwards. During the seconds a `docker stop` takes, `EnsureRunning`
+handed out the port of a container being stopped. `verify_schedules.py`
+hit this at once: a scheduled run arrives exactly when the application
+has been idle. The call got `EOF`, and the container was recorded as
+scaled to zero a second later. The unit tests cover it:
+- `TestSweepIdle_TouchedAfterListing_KeepsRunning`;
+- `TestEnsureRunning_AfterTheSweepClaimedIt_ColdStartsANewContainer`.
+
+`ClearContainer`'s compare-and-swap still guards the other callers
+(health replacement, suspend).
 
 **FR-054 (min/max), scoped honestly:** this implementation only ever runs 0
 or 1 instance per service — there's no real horizontal multi-instance
@@ -841,6 +857,142 @@ case is many errors on one route, seen in Analytics.
   - the application page;
   - `/concerns`;
   - Raise… from Analytics' error routes.
+
+## How scheduled runs work (DEC-036)
+
+The platform owner decided (2026-12-14) how an application does work at
+set times, e.g. a nightly import from other systems for analysis. The
+platform keeps the clock, wakes the application and calls one of its own
+endpoints. The application needs no scheduler, which couldn't fire anyway
+while it sleeps (scale-to-zero).
+
+- **Declared in `deployment.yaml`** under `schedules:`, at most 10 per
+  application. Each schedule has:
+  - `name`;
+  - a five-field `cron`;
+  - `timezone` (Asia/Bangkok by default; `time/tzdata` is embedded, so the
+    image needs no zoneinfo);
+  - `service`: a declared one;
+  - `method`: GET or POST, POST by default;
+  - `path`;
+  - `timeout`: 1m–6h, 30m by default.
+
+  `domain.ParseSchedules` checks them during validation and refuses:
+  - `@every`;
+  - a cron with two runs less than 5 minutes apart;
+  - an undeclared service.
+- **Kept per deployment.** On activation (`deployAndActivate`), the
+  schedules are parsed from the yaml and saved in `deployment_schedules`
+  (migration `0035`). A deployment runs the schedules it was activated
+  with. A rollback activates with the current yaml draft, as for the rest
+  of the yaml.
+- **The clock.** `ScheduleService.Tick` runs every 30 seconds
+  (`cmd/api`).
+  - It reads every *running* deployment that has schedules. Production
+    only; dev copies run only on request.
+  - It takes the latest run due in the last 10 minutes, but never one due
+    before the schedules were recorded, so a deployment made at 00:05
+    doesn't make up midnight's run.
+  - Each run is recorded in `schedule_runs`. A unique partial index on
+    (application, schedule, time due) makes each run on the clock happen
+    once, across restarts. A second unique partial index allows one
+    `running` run per schedule. A run due while the previous one still
+    runs is recorded `skipped`.
+- **A run.**
+  1. `ScaleService.EnsureRunning` starts the service if it sleeps. A cold
+     start brings its database too.
+  2. The platform calls `http://host.docker.internal:<port><path>`
+     directly, not through the proxy, whose client gives up after 30s.
+     The call carries:
+     - `X-Platform-Schedule-Token`;
+     - `X-Platform-Schedule` (the name);
+     - `X-Platform-Schedule-Run` (the run's id).
+  3. Every 30 seconds until the answer, it touches the service, so the
+     idle sweep never stops it mid-run.
+  4. The outcome:
+     - 2xx is `succeeded`;
+     - no answer within the timeout is `timed_out`;
+     - anything else is `failed`.
+
+     The HTTP status and the first 1,000 bytes of a text answer are kept.
+  - At most 3 runs call applications at once.
+  - At startup, runs left `running` by a restart are closed as `failed`,
+    saying the application may still have finished.
+- **The token.** `PLATFORM_SCHEDULE_TOKEN` is a platform-managed secret
+  per application: 32 random bytes, base64url, encrypted like the
+  database password, made the first time it's needed. `ApplicationResources.WiringFor` puts it in every container's
+  environment, so the application compares the header with it. The
+  `PLATFORM_` prefix is reserved, so an owner can't set it. A dev copy has
+  its own.
+- **Told and audited.**
+  - When a run on the clock doesn't succeed, its owners get a
+    notification (category `schedule`, added to the CHECK in `0035`).
+  - Run now is audited as `schedule.run` against the application.
+
+| Endpoint | Who |
+|---|---|
+| `GET /applications/{id}/schedules` — `{environment, deployment_id, on_the_clock, schedules[{…, timeout_seconds, next_run_at}], runs}` | owners, administrators |
+| `POST /applications/{id}/schedules/{name}/run` — 202 with the run; 409 `schedule_running`, 409 `not_running`, 404 `schedule_not_found` | owners |
+
+**Verified:**
+- Unit tests:
+  - `domain/schedule_test.go`: parsing, defaults, every refusal, and due
+    times in the schedule's time zone.
+  - `service/schedule_service_test.go`, against an `httptest` application:
+    - a production run happens once, with the token and headers;
+    - dev copies don't run on the clock;
+    - nothing due before the schedules were recorded or more than 10
+      minutes late;
+    - a run due while the previous one still runs is `skipped`;
+    - after a pause only the latest due run is made up;
+    - `failed` (with the owners' notification), `timed_out`, and a service
+      that won't start;
+    - Run now's permissions, environment and audit;
+    - the overview;
+    - the token made once.
+  - `validation_service_test.go`: `schedules` accepted and checked.
+- `services/mcp-server/scripts/verify_schedules.py` ran against the local
+  stack through the real MCP server over stdio, with a real application
+  built from the Go template and given three job endpoints. All 21 checks
+  passed (2026-12-14):
+  - Validation named a bad schedule's problems.
+  - On the dev copy:
+    - `get_schedules` said it never runs on the clock;
+    - the endpoint refused a call without the token (403 through the
+      gateway);
+    - Run now succeeded, kept the answer and who asked, and the job wrote
+      to the dev copy's database with the run id from the header;
+    - a second Run now was refused (`CONFLICT`);
+    - a 3-minute job with a 1m timeout was `timed_out` after 61s;
+    - a 502 was `failed`, with the answer kept.
+  - Production, signed:
+    - `next_run_at` was the next 5-minute boundary;
+    - the platform reported the API scaled to zero before it;
+    - at 03:20:00 UTC the clock ran `import` once, at 03:20:21, and it
+      succeeded and wrote to production's database;
+    - `broken` failed with 502, and its owner was notified of it alone;
+    - the 03:00 schedule didn't run;
+    - Run now was audited.
+- **A bug the first run found.** The clock run woke into the idle sweep's
+  race and got `EOF`. The sweep had listed the API as idle half a second
+  before the run touched it, then stopped it under the call. The sweep now
+  claims before it stops; see **How Scale-to-Zero works**. The second run
+  passed.
+
+**Not verified / known gaps:**
+- **The database waking.** The run's write proves the database answered.
+  The script didn't check that the database itself had been asleep: with a
+  60-second idle time it may not have been. Its sleeping and waking with
+  the application are covered by `verify_db_memory.py`.
+- **A restart mid-run.** Closing runs left `running` as `failed` at
+  startup is one `UPDATE` (`FailInterrupted`), not tested beyond reading
+  it. Making up a run missed while platform-api was down is unit-tested
+  only.
+- **Times longer than an hour.** A midnight or other daily schedule wasn't
+  waited for. The same path runs on a 5-minute cron, and daily due times
+  in Asia/Bangkok are unit-tested.
+- **The Portal** has no schedules screen yet. Owners use the MCP tools.
+- **Not on the LAN host yet.**
 
 ## How Rollback works (Module V)
 
@@ -3404,9 +3556,10 @@ Each will land as its own feature branch/PR, per the Application Lifecycle:
   — see **How Scale-to-Zero works** above.
 - Graceful in-flight-request draining before a scale-to-zero shutdown
   (FR-052's alternative flow) — the sweeper stops a container based on
-  idle time only; a request that arrives in the same instant as a sweep
-  decision isn't specially drained, just subject to the same narrow race
-  window documented in **How Scale-to-Zero works**.
+  idle time only. A request that touched the service before the sweep's
+  claim keeps it running (see **How Scale-to-Zero works**). One that is
+  still being answered when the container is stopped by an unrelated
+  path (suspend, a new version) isn't drained.
 - Per-application/per-tier idle timeout tuning (FR-052's business rule
   mentions "potentially tunable per resource tier") — today it's one
   platform-wide constant; real tuning needs Module M (Resource Manager),

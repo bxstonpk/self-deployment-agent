@@ -74,6 +74,7 @@ Every platform interaction goes through these, and nothing else:
 `request_exception`, `list_exceptions`, `run_tests`,
 `record_test_data`, `reset_dev`,
 `get_admin_concerns`, `acknowledge_admin_concern`, `mark_admin_concern_fixed`,
+`get_schedules`, `run_schedule`,
 `create_application`, `validate_application`, `deploy_application`,
 `get_application_status`, `get_deployment_status`, `get_application_logs`,
 `get_application_metrics`, `rollback_application`, `restart_application`,
@@ -160,6 +161,27 @@ these to you: you ask.
 
 If `get_admin_concerns` says there are none, say nothing about it and carry
 on.
+
+## Work at set times: scheduled runs
+
+When the employee wants something done on a schedule ("every midnight, pull
+the data from X and analyse it"), don't build a timer or cron into the
+application. It sleeps between requests, so a timer wouldn't fire. Declare a
+`schedules` entry in `deployment.yaml` instead, and write the endpoint it
+calls. `docs/scheduled-runs.md` has the format and a token check for each
+runtime.
+
+- **The endpoint checks the token.** It must refuse any call whose
+  `X-Platform-Schedule-Token` header isn't the `PLATFORM_SCHEDULE_TOKEN`
+  environment variable. It does the work, then answers 2xx with a short
+  summary.
+- **Try it on dev.** Dev copies never run on the clock. After deploying to
+  dev, call `run_schedule(dev_id, name)`, then `get_schedules(dev_id)` for
+  the outcome, and show it to the employee.
+- **Production runs it on the clock.** After the production deploy,
+  `get_schedules` shows `next_run_at`. Tell the employee when it will first
+  run, in their time zone. When a run fails, they get a notification;
+  `get_schedules` shows the error and the start of the answer.
 
 ## The platform is the employee's server
 
@@ -332,12 +354,18 @@ Populate from what you inspected and confirmed with the employee:
 - `domain.visibility` — `internal` or `external`, **explicitly confirmed
   with the employee**, never guessed. This is a classification decision,
   not a technical default.
+- `schedules` — only when the employee wants work done at set times (a
+  nightly import, a morning report). The platform wakes the application
+  and calls one of its endpoints. See `docs/scheduled-runs.md`: the
+  endpoint must check `X-Platform-Schedule-Token` against the
+  `PLATFORM_SCHEDULE_TOKEN` environment variable. Confirm the time and
+  time zone with the employee; never add a schedule they didn't ask for.
 
 Validate structurally against `schemas/deployment.schema.json` first — a
 fast, offline, first-pass check only. It never substitutes for Step 5.
 
-**Only these six top-level keys are ever accepted**: `app`, `services`,
-`database`, `scaling`, `resources`, `domain`. Anything else (raw
+**Only these seven top-level keys are ever accepted**: `app`, `services`,
+`database`, `scaling`, `resources`, `domain`, `schedules`. Anything else (raw
 Kubernetes/Docker/Nginx config, custom fields) is rejected outright by the
 platform's security precheck — don't attempt it even if asked.
 
@@ -787,5 +815,7 @@ not a reason to distrust the live answer you just got.
 - `docs/deployment-lifecycle.md` — what each `get_deployment_status`
   phase means.
 - `docs/troubleshooting.md` — error codes to plain-language explanations.
+- `docs/scheduled-runs.md` — work at set times: `schedules`, the endpoint
+  and its token check, run statuses.
 - `schemas/deployment.schema.json` — `deployment.yaml`'s structural schema.
 - `examples/` — worked `deployment.yaml` templates per application shape.

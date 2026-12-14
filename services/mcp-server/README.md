@@ -203,6 +203,26 @@ the field to the response DTO.
     concern, maps to `POLICY_VIOLATION`;
   - `invalid_concern_transition` maps to `VALIDATION_ERROR`.
 
+### Scheduled runs (DEC-036)
+
+`get_schedules(application_id)` and `run_schedule(application_id, name)`
+call `GET /applications/{id}/schedules` and
+`POST /applications/{id}/schedules/{name}/run` (`tools/schedules.py`).
+
+- **What `get_schedules` returns:**
+  - the running deployment's schedules, with `next_run_at` in production;
+  - `on_the_clock`;
+  - the latest 30 runs.
+
+  When nothing runs on the clock, a `note` says why: no running
+  deployment, no schedules declared, or a dev copy (runs only on request).
+- **`run_schedule`** returns the run at once, still `running`. The AI
+  calls `get_schedules` for the outcome.
+- **Error mapping:**
+  - `schedule_running` (a run of it is still going) maps to `CONFLICT`;
+  - `not_running` (no running deployment) maps to `VALIDATION_ERROR`;
+  - `schedule_not_found` maps to `NOT_FOUND`.
+
 ## How it works
 
 - **`config.py`** — env-var-only configuration, fail-fast at startup:
@@ -648,6 +668,11 @@ platform".
 `acknowledge_admin_concern` and `mark_admin_concern_fixed` (DEC-034) the
 same way. What it checks and the results are in `platform-api/README.md`'s
 "How an administrator's concerns work".
+
+`scripts/verify_schedules.py` covers `get_schedules` and `run_schedule`
+(DEC-036) the same way, with a real application built from the Go
+template, and waits for a real run on the clock. What it checks and the
+results are in `platform-api/README.md`'s "How scheduled runs work".
 
 `scripts/verify_governance.py` covers the governance tools the same way,
 through real stdio against a real stack; what it checks and the results
