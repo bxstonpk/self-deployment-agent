@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,15 +81,35 @@ func (r *ServiceRuntimeStateRepo) ClearContainer(ctx context.Context, deployment
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *ServiceRuntimeStateRepo) TouchActive(ctx context.Context, deploymentID, serviceName string) error {
-	_, err := r.pool.Exec(ctx, `
-		UPDATE service_runtime_state SET last_active_at = now(), updated_at = now()
-		WHERE deployment_id = $1 AND service_name = $2
-	`, deploymentID, serviceName)
+// ClaimIdle is the idle sweep's claim: it clears the container only if it
+// is still the expected one and the service hasn't been touched since
+// idleBefore, so a request that touched it first keeps it running.
+func (r *ServiceRuntimeStateRepo) ClaimIdle(ctx context.Context, deploymentID, serviceName, expectedContainerID string, idleBefore time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE service_runtime_state
+		SET container_id = NULL, host_port = NULL, updated_at = now()
+		WHERE deployment_id = $1 AND service_name = $2 AND container_id = $3 AND last_active_at < $4
+	`, deploymentID, serviceName, expectedContainerID, idleBefore)
 	if err != nil {
-		return fmt.Errorf("touch service active: %w", err)
+		return false, fmt.Errorf("claim idle service: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *ServiceRuntimeStateRepo) TouchRunning(ctx context.Context, deploymentID, serviceName string) (int, bool, error) {
+	var port int
+	err := r.pool.QueryRow(ctx, `
+		UPDATE service_runtime_state SET last_active_at = now(), updated_at = now()
+		WHERE deployment_id = $1 AND service_name = $2 AND container_id IS NOT NULL AND host_port IS NOT NULL
+		RETURNING host_port
+	`, deploymentID, serviceName).Scan(&port)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("touch service active: %w", err)
+	}
+	return port, true, nil
 }
 
 // ListForDeployment returns every service's state for a deployment

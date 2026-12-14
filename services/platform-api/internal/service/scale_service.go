@@ -25,7 +25,16 @@ type ServiceRuntimeStateRepository interface {
 	Get(ctx context.Context, deploymentID, serviceName string) (domain.ServiceRuntimeState, error)
 	SetContainer(ctx context.Context, deploymentID, serviceName, containerID string, hostPort int) error
 	ClearContainer(ctx context.Context, deploymentID, serviceName, expectedContainerID string) (bool, error)
-	TouchActive(ctx context.Context, deploymentID, serviceName string) error
+	// ClaimIdle clears the container from the state only if it is still the
+	// expected one AND nothing touched the service since idleBefore: the
+	// idle sweep's claim, made before it stops the container.
+	ClaimIdle(ctx context.Context, deploymentID, serviceName, expectedContainerID string, idleBefore time.Time) (bool, error)
+	// TouchRunning marks the service active and returns its host port, in
+	// one step, only while it has a container (running is false when it is
+	// scaled to zero). One UPDATE, so it and the idle sweep's ClaimIdle
+	// can't both win: either the touch lands first and the claim fails, or
+	// the claim does and the touch finds nothing to touch.
+	TouchRunning(ctx context.Context, deploymentID, serviceName string) (hostPort int, running bool, err error)
 	ListEligibleActive(ctx context.Context) ([]domain.ServiceRuntimeState, error)
 	// ListAllActive returns every service currently running a container,
 	// across every deployment, regardless of scale-to-zero eligibility —
@@ -320,15 +329,17 @@ func (s *ScaleService) EnsureRunning(ctx context.Context, deploymentID, serviceN
 		// API was down for three days (2026-10-30).
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), coldStartTimeout)
 		defer cancel()
+		if port, running, err := s.states.TouchRunning(ctx, deploymentID, serviceName); err != nil {
+			return nil, err
+		} else if running {
+			return port, nil
+		}
 		state, err := s.states.Get(ctx, deploymentID, serviceName)
 		if err != nil {
 			return nil, err
 		}
-
 		if !state.ScaledToZero() {
-			if err := s.states.TouchActive(ctx, deploymentID, serviceName); err != nil {
-				log.Printf("scale: touch active failed for %s/%s: %v (serving anyway)", deploymentID, serviceName, err)
-			}
+			// Started by someone else between the two reads.
 			return *state.HostPort, nil
 		}
 
@@ -375,14 +386,16 @@ func (s *ScaleService) EnsureRunning(ctx context.Context, deploymentID, serviceN
 // had no activity for idleTimeout. Intended to be called periodically by a
 // background goroutine (see cmd/api/main.go).
 //
-// Known race, documented rather than hidden: this reads candidates, then
-// acts on each individually without a distributed lock shared with
-// EnsureRunning's singleflight (see that field's doc comment for why they
-// aren't shared). The actual data-safety guard is ClearContainer's
-// compare-and-swap: it only clears a row if container_id still matches
-// what THIS sweep observed, so a concurrent cold-start's new container
-// can never be silently lost from the database, even in the ID window
-// where this function makes a wrong shutdown decision on stale data.
+// The sweep claims a service before it stops it: ClaimIdle clears the
+// state only if the container is the one listed and nothing touched the
+// service since the idle cutoff, in one compare-and-swap. A request (or a
+// scheduled run, DEC-036) that touched it first wins, and the container is
+// left running; one that comes after the claim finds the service scaled to
+// zero and cold-starts it. It used to be the other way round, stop first
+// and clear after: the seconds a `docker stop` takes were a window in
+// which EnsureRunning handed out the port of a container being stopped.
+// Scheduled runs, which come exactly when an application has been idle,
+// hit it at once (verify_schedules.py, 2026-12-14: the run's call got EOF).
 func (s *ScaleService) SweepIdle(ctx context.Context, idleTimeout time.Duration) (scaledDown int, err error) {
 	candidates, err := s.states.ListEligibleActive(ctx)
 	if err != nil {
@@ -396,23 +409,18 @@ func (s *ScaleService) SweepIdle(ctx context.Context, idleTimeout time.Duration)
 		if c.ContainerID == nil {
 			continue // already scaled to zero by the time we got here
 		}
-
-		if err := s.runtime.Stop(ctx, *c.ContainerID); err != nil {
-			log.Printf("scale: failed to stop idle container for %s/%s: %v", c.DeploymentID, c.ServiceName, err)
-			continue
-		}
-		cleared, err := s.states.ClearContainer(ctx, c.DeploymentID, c.ServiceName, *c.ContainerID)
+		claimed, err := s.states.ClaimIdle(ctx, c.DeploymentID, c.ServiceName, *c.ContainerID, time.Now().Add(-idleTimeout))
 		if err != nil {
-			log.Printf("scale: failed to clear state for %s/%s: %v", c.DeploymentID, c.ServiceName, err)
+			log.Printf("scale: failed to claim idle %s/%s: %v", c.DeploymentID, c.ServiceName, err)
 			continue
 		}
-		if !cleared {
-			// A concurrent cold-start already replaced this container —
-			// our stop() call above may have killed the OLD one after a
-			// new one was already recorded. Rare, narrow window; logged
-			// rather than silently ignored.
-			log.Printf("scale: idle sweep for %s/%s raced a concurrent cold-start; state left as-is", c.DeploymentID, c.ServiceName)
-			continue
+		if !claimed {
+			continue // used again, or replaced, since it was listed
+		}
+		if err := s.runtime.Stop(ctx, *c.ContainerID); err != nil {
+			// The state already says scaled to zero, so the next request
+			// starts a new container; the orphan sweep removes this one.
+			log.Printf("scale: failed to stop idle container for %s/%s: %v", c.DeploymentID, c.ServiceName, err)
 		}
 		scaledDown++
 		s.recordEventBestEffort(ctx, c.DeploymentID, c.ServiceName, domain.ScaledToZero, domain.TriggerIdleTimeout)

@@ -12,6 +12,9 @@ import (
 
 type fakeServiceRuntimeStateRepo struct {
 	byKey map[string]domain.ServiceRuntimeState
+	// beforeClaim runs inside ClaimIdle, before it decides: a request that
+	// lands between the sweep listing a service and claiming it.
+	beforeClaim func()
 }
 
 func newFakeServiceRuntimeStateRepo() *fakeServiceRuntimeStateRepo {
@@ -55,12 +58,30 @@ func (f *fakeServiceRuntimeStateRepo) ClearContainer(ctx context.Context, deploy
 	return true, nil
 }
 
-func (f *fakeServiceRuntimeStateRepo) TouchActive(ctx context.Context, deploymentID, serviceName string) error {
+func (f *fakeServiceRuntimeStateRepo) ClaimIdle(ctx context.Context, deploymentID, serviceName, expectedContainerID string, idleBefore time.Time) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim()
+	}
 	key := stateKey(deploymentID, serviceName)
-	s := f.byKey[key]
+	s, ok := f.byKey[key]
+	if !ok || s.ContainerID == nil || *s.ContainerID != expectedContainerID || !s.LastActiveAt.Before(idleBefore) {
+		return false, nil // mirrors the real WHERE container_id = expected AND last_active_at < idleBefore
+	}
+	s.ContainerID = nil
+	s.HostPort = nil
+	f.byKey[key] = s
+	return true, nil
+}
+
+func (f *fakeServiceRuntimeStateRepo) TouchRunning(ctx context.Context, deploymentID, serviceName string) (int, bool, error) {
+	key := stateKey(deploymentID, serviceName)
+	s, ok := f.byKey[key]
+	if !ok || s.ContainerID == nil || s.HostPort == nil {
+		return 0, false, nil
+	}
 	s.LastActiveAt = time.Now()
 	f.byKey[key] = s
-	return nil
+	return *s.HostPort, true, nil
 }
 
 func (f *fakeServiceRuntimeStateRepo) ListEligibleActive(ctx context.Context) ([]domain.ServiceRuntimeState, error) {
@@ -306,6 +327,25 @@ func TestEnsureRunning_ScaledToZero_ColdStartsAndRecordsEvent(t *testing.T) {
 // A request that goes away mid-start must not cut the start off: on the
 // first request's context it left a container created but never started,
 // and every later start collided with its name (2026-10-30).
+// Once the idle sweep has claimed a service, a request never gets the port
+// of the container being stopped: it starts a new one.
+func TestEnsureRunning_AfterTheSweepClaimedIt_ColdStartsANewContainer(t *testing.T) {
+	svc, states, _, runtime := newScaleService()
+	containerID, hostPort := "c-old", 11111
+	states.byKey[stateKey("dep-1", "api")] = domain.ServiceRuntimeState{
+		DeploymentID: "dep-1", ServiceName: "api", ImageRef: "img-api", ContainerPort: 8080, Eligible: true,
+		ContainerID: &containerID, HostPort: &hostPort, LastActiveAt: time.Now().Add(-time.Hour),
+	}
+	claimed, _ := states.ClaimIdle(context.Background(), "dep-1", "api", containerID, time.Now().Add(-5*time.Minute))
+	if !claimed {
+		t.Fatal("the sweep's claim failed")
+	}
+	port, err := svc.EnsureRunning(context.Background(), "dep-1", "api")
+	if err != nil || port == hostPort || len(runtime.started) != 1 {
+		t.Errorf("port %d (old %d), started %v, err %v; want a new container", port, hostPort, runtime.started, err)
+	}
+}
+
 func TestEnsureRunning_ColdStartOutlivesTheRequestThatTriggeredIt(t *testing.T) {
 	svc, states, _, runtime := newScaleService()
 	_ = states.Upsert(context.Background(), domain.ServiceRuntimeState{
@@ -379,6 +419,27 @@ func TestSweepIdle_IdleEligibleService_ScalesDownAndRecordsEvent(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected a scaled_to_zero/idle_timeout event to be recorded")
+	}
+}
+
+// A request that touches the service after the sweep listed it, but before
+// the sweep claims it, keeps its container: it is never stopped under it.
+func TestSweepIdle_TouchedAfterListing_KeepsRunning(t *testing.T) {
+	svc, states, _, runtime := newScaleService()
+	containerID := "c-api"
+	hostPort := 12345
+	states.byKey[stateKey("dep-1", "api")] = domain.ServiceRuntimeState{
+		DeploymentID: "dep-1", ServiceName: "api", Eligible: true,
+		ContainerID: &containerID, HostPort: &hostPort, LastActiveAt: time.Now().Add(-time.Hour),
+	}
+	states.beforeClaim = func() { _, _, _ = states.TouchRunning(context.Background(), "dep-1", "api") }
+
+	scaledDown, err := svc.SweepIdle(context.Background(), 5*time.Minute)
+	if err != nil || scaledDown != 0 || len(runtime.stopped) != 0 {
+		t.Errorf("scaled %d, stopped %v, err %v; want the touched service left running", scaledDown, runtime.stopped, err)
+	}
+	if state, _ := states.Get(context.Background(), "dep-1", "api"); state.ScaledToZero() {
+		t.Error("the state of a touched service was cleared")
 	}
 }
 
