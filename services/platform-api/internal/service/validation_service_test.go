@@ -415,3 +415,39 @@ services:
 		t.Fatalf("expected one failed validate audit entry (a completed but failing check run), got %+v", entries)
 	}
 }
+
+func TestValidate_Schedules_AreAcceptedAndCheckedAgainstTheServices(t *testing.T) {
+	good := validYAML + `schedules:
+  - name: nightly-import
+    cron: "0 0 * * *"
+    service: api
+    path: /jobs/nightly
+`
+	svc, _ := newValidationService(draftApp("app-1", "overtime", good), "owner-1")
+	report, _, err := svc.Validate(context.Background(), "app-1", "owner-1")
+	if err != nil || !report.Valid {
+		t.Fatalf("a well-formed schedule: valid=%v err=%v checks=%+v", report.Valid, err, report.Checks)
+	}
+
+	bad := validYAML + `schedules:
+  - name: nightly-import
+    cron: "* * * * *"
+    service: worker
+    path: /jobs/nightly
+`
+	svc, _ = newValidationService(draftApp("app-1", "overtime", bad), "owner-1")
+	report, _, err = svc.Validate(context.Background(), "app-1", "owner-1")
+	if err != nil || report.Valid {
+		t.Fatalf("a bad schedule passed: err=%v", err)
+	}
+	var messages []string
+	for _, c := range report.Checks {
+		if c.Status == domain.CheckFailed {
+			messages = append(messages, c.Details...)
+		}
+	}
+	all := strings.Join(messages, " | ")
+	if !strings.Contains(all, `service "worker"`) || !strings.Contains(all, "at most every 5 minutes") {
+		t.Errorf("failed checks = %s", all)
+	}
+}

@@ -170,6 +170,23 @@ class FakePlatformClient:
                 return dict(c)
         raise ToolError(ErrorCode.NOT_FOUND, "application or concern not found", platform_code="not_found")
 
+    async def get_schedules(self, application_id: str) -> dict[str, Any]:
+        self._record("get_schedules", application_id)
+        overview = getattr(self, "schedule_overviews", {}).get(application_id)
+        if overview is None:
+            raise ToolError(ErrorCode.NOT_FOUND, "application not found", platform_code="not_found")
+        return overview
+
+    async def run_schedule(self, application_id: str, name: str) -> dict[str, Any]:
+        self._record("run_schedule", application_id, name)
+        overview = getattr(self, "schedule_overviews", {}).get(application_id) or {}
+        if name not in [s["name"] for s in overview.get("schedules", [])]:
+            raise ToolError(ErrorCode.NOT_FOUND, "no such schedule", platform_code="schedule_not_found")
+        run = {"id": "run-1", "application_id": application_id, "schedule_name": name, "trigger": "manual",
+               "status": "running", "environment": overview.get("environment")}
+        overview.setdefault("runs", []).insert(0, run)
+        return run
+
     async def list_exceptions(self, application_id: str) -> list[dict[str, Any]]:
         self._record("list_exceptions", application_id)
         return [e for e in self.exceptions if e["application_id"] == application_id]

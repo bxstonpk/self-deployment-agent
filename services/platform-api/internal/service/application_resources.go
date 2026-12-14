@@ -33,6 +33,13 @@ type ApplicationResources struct {
 	backups   BackupPurger
 	sources   BackupPurger
 	handoffs  BackupPurger
+	// scheduleToken is PLATFORM_SCHEDULE_TOKEN for every container (DEC-036).
+	scheduleToken func(ctx context.Context, applicationID string) ([]string, error)
+}
+
+// SetScheduleToken gives every container its application's schedule token.
+func (r *ApplicationResources) SetScheduleToken(f func(ctx context.Context, applicationID string) ([]string, error)) {
+	r.scheduleToken = f
 }
 
 // BackupPurger is the part of database backups (FR-064) that deleting an
@@ -75,9 +82,16 @@ func (r *ApplicationResources) WiringFor(ctx context.Context, applicationID stri
 	}
 	// A fresh slice rather than appending in place: the database's Env isn't
 	// this function's to grow.
-	env := make([]string, 0, len(wiring.Env)+len(secretEnv))
+	env := make([]string, 0, len(wiring.Env)+len(secretEnv)+1)
 	env = append(env, wiring.Env...)
 	env = append(env, secretEnv...)
+	if r.scheduleToken != nil {
+		tokenEnv, err := r.scheduleToken(ctx, applicationID)
+		if err != nil {
+			return RuntimeWiring{}, fmt.Errorf("resolve the schedule token: %w", err)
+		}
+		env = append(env, tokenEnv...)
+	}
 	wiring.Env = env
 	return wiring, nil
 }

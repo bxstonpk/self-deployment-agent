@@ -240,6 +240,13 @@ func main() {
 		admins, notificationService, auditService)
 	concernService.SetDevCopies(devCopyService)
 	deployService.SetConcerns(concernService)
+	// Scheduled runs (DEC-036): recorded per activated deployment, run on the
+	// clock in production, on request anywhere.
+	scheduleService := service.NewScheduleService(postgres.NewScheduleRepo(pool), applicationRepo, ownerRepo,
+		deploymentRepo, scaleService, secretService, notificationService, auditService)
+	scheduleService.SetAdmins(admins)
+	deployService.SetSchedules(scheduleService)
+	resources.SetScheduleToken(scheduleService.TokenEnv)
 	// IT handoff (DEC-033): every production deployment that goes live is
 	// packed as one .tar for IT, which administrators and approvers download.
 	handoffService := service.NewHandoffService(service.HandoffDeps{
@@ -308,6 +315,7 @@ func main() {
 		Authenticator:      authenticator,
 		Admin:              adminHandler,
 		Concerns:           httpapi.NewConcernHandler(concernService),
+		Schedules:          httpapi.NewScheduleHandler(scheduleService),
 		Analytics:          httpapi.NewAnalyticsHandler(service.NewAnalyticsService(postgres.NewAnalyticsRepo(pool), admins, cfg.BackupLocation)),
 		Policy:             policyHandler,
 		Applications:       applicationHandler,
@@ -370,6 +378,19 @@ func main() {
 			log.Printf("orphan databases: removed %d no live database record names", n)
 		}
 		runEvery(ctx, "orphan databases", 10*time.Minute, databaseService.SweepOrphans, "removed %d no live database record names")
+	}()
+	// Scheduled runs: close the ones a restart cut off, then read the clock
+	// every 30 seconds.
+	go func() {
+		if n, err := scheduleService.FailInterrupted(ctx); err != nil {
+			log.Printf("schedules: %v", err)
+		} else if n > 0 {
+			log.Printf("schedules: closed %d run(s) a restart interrupted", n)
+		}
+		if _, err := scheduleService.Tick(ctx); err != nil {
+			log.Printf("schedules: %v", err)
+		}
+		runEvery(ctx, "schedules", 30*time.Second, scheduleService.Tick, "started %d scheduled run(s)")
 	}()
 	go runMetricsSampler(ctx, metricsService, cfg.MetricsSampleInterval)
 	go runHostSampler(ctx, hostSampler, 5*time.Second)

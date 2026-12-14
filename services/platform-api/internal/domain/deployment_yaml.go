@@ -32,6 +32,9 @@ type DeploymentYAML struct {
 	Domain struct {
 		Visibility string `yaml:"visibility"`
 	} `yaml:"domain"`
+	// Schedules (DEC-036): when the platform wakes the application and
+	// calls one of its endpoints. See schedule.go.
+	Schedules []ScheduleSpec `yaml:"schedules"`
 }
 
 type StackKind string

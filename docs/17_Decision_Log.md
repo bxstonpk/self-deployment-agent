@@ -69,6 +69,7 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | DEC-033 | Process & Governance | Handing promoted applications to IT | Platform owner | Before Production Go-Live | **Decided (2026-11-16)** |
 | DEC-034 | Process & Governance | Administrators' concerns to the employee's AI | Platform owner | Before Production Go-Live | **Decided (2026-12-11)** |
 | DEC-035 | Operational | How long metrics and requests are kept (NFR-032) | Platform owner | Before Production Go-Live | **Decided (2026-12-12)** |
+| DEC-036 | Operational | Scheduled runs: the platform wakes an application and calls its endpoint | Platform owner | Before Production Go-Live | **Decided (2026-12-14)** |
 
 ---
 
@@ -457,6 +458,18 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | Resolution | **Chosen by the owner, the values proposed with the analytics work:** <br>• **Raw container and host readings: 14 days** (`METRICS_RAW_RETENTION_DAYS=14`). They feed the application page's Metrics (24 hours at most), alerts and the roll-ups. <br>• **Per-minute roll-ups: 180 days** (`METRICS_MINUTE_RETENTION_DAYS=180`). <br>• **Per-hour roll-ups: kept for good,** as before (a few MB). <br>• **Recorded requests: 90 days** (`REQUEST_EVENT_RETENTION_DAYS=90`), the longest range Analytics offers. They carry the browser's visitor cookie and the paths visited, so they aren't kept for good. Analytics' traffic, visitors and error routes reach back 90 days. <br>**Sizes on the LAN host when decided:** raw readings 382 MB after 7 weeks (about 2.9 GB a year if kept); per-minute 72 MB; requests about 1 MB a day at current use; 36 GB of disk free. <br>Application logs stay at 90 days (DEC-027). The audit log is not affected (DEC-010). |
 | Target Phase | Before Production Go-Live |
 
+
+#### DEC-036 — Scheduled Runs: Waking an Application to Call Its Endpoint
+
+| Field | Detail |
+|---|---|
+| Topic | Batch work on a schedule, such as an import at midnight from other systems for analysis |
+| Question | How does an employee's application run work at set times, when it sleeps between requests (scale-to-zero, DEC-023) and has no scheduler of its own? |
+| Options Considered | (a) The platform wakes the application and calls one of its own HTTP endpoints. (b) The platform runs a one-off command in a container of the application's image. (c) A scheduler inside each application. |
+| Decision Owner | Platform owner |
+| Status | **Decided (2026-12-14)** |
+| Resolution | **Chosen by the owner: (a), declared in `deployment.yaml`, on the clock in production only.** <br>• **Declared** under `schedules:` (at most 10): a name, a five-field cron, a time zone (Asia/Bangkok if left out), the declared service to call, GET or POST (POST if left out), a path, and a timeout from 1 minute to 6 hours (30 minutes if left out). Validation refuses `@every` and a cron that runs more often than every 5 minutes. Each deployment keeps the schedules it was deployed with. <br>• **A run:** the platform starts the service, and its database, if they sleep. It calls the endpoint with `X-Platform-Schedule-Token`, `X-Platform-Schedule` and `X-Platform-Schedule-Run`, and keeps the service awake until the answer or the timeout. Any 2xx is success. The run is recorded with its status (succeeded, failed, timed_out, skipped), the HTTP status, and the first 1,000 characters of a text answer. <br>• **The token:** every application gets its own `PLATFORM_SCHEDULE_TOKEN` environment variable, made by the platform and kept encrypted like the database password. The application must compare the header with it and refuse anyone else. A dev copy's token is its own. <br>• **On the clock: production only.** A dev copy runs a schedule only when an owner asks (Run now: `run_schedule`, or the Portal). Any environment can be run now. <br>• **Each run happens once.** A unique index on (application, schedule, time due) keeps it so across restarts, and one run of a schedule at a time. A run due while the previous one is still going is recorded as skipped. After a pause in platform-api of up to 10 minutes, the latest missed run happens late. Older missed runs, and runs due before the deployment, don't happen at all. Runs cut off by a restart are recorded as failed. At most 3 runs call applications at once. <br>• **When a run on the clock fails or times out,** its owners get a notification. Run now is audited (`schedule.run`). <br>Rejected: (b) needs per-runtime command conventions and a second way to start containers. (c) can't work while the application sleeps. |
+| Target Phase | Before Production Go-Live |
 ---
 
 ## 9. Operational

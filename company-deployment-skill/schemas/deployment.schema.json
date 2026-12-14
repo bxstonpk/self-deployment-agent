@@ -99,6 +99,53 @@
           "description": "Explicitly confirmed with the employee, never guessed — a classification decision."
         }
       }
+    },
+    "schedules": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Scheduled runs (DEC-036): when the platform wakes the application (and its database) and calls one of its own endpoints, for batch work such as a nightly import. Production runs on the clock; a dev copy runs only on request (run_schedule). Each call carries the header X-Platform-Schedule-Token, which the application must compare with its environment variable PLATFORM_SCHEDULE_TOKEN and refuse when it differs. Validation also refuses a cron that runs more often than every 5 minutes (not expressible here).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "cron", "service", "path"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+            "description": "Unique within the application, e.g. nightly-import."
+          },
+          "cron": {
+            "type": "string",
+            "minLength": 9,
+            "description": "Five fields: minute hour day-of-month month weekday, e.g. \"0 0 * * *\" for every midnight. @daily/@hourly are accepted; @every is not."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA time zone the cron is read in. Asia/Bangkok if omitted."
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One of the services declared above, usually the API."
+          },
+          "method": {
+            "type": "string",
+            "enum": ["GET", "POST", "get", "post"],
+            "description": "POST if omitted."
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/",
+            "maxLength": 200,
+            "description": "The endpoint on the service itself, without the /<app>/<service> prefix, e.g. /jobs/nightly."
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^[0-9]+(m|h)$",
+            "description": "How long the platform waits for the answer, 1m to 6h. 30m if omitted. The service is kept awake until then."
+          }
+        }
+      }
     }
   }
 }
