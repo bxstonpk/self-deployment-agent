@@ -48,7 +48,7 @@ type ApprovalService struct {
 	lookups  ApprovalLookups
 	decider  SignedDecider
 	notifier AlertNotifier
-	keys     []domain.ApproverKey
+	keys     ApproverKeySource
 	sources  SourceReader
 	now      func() time.Time
 }
@@ -109,7 +109,18 @@ func (s *ApprovalService) Source(ctx context.Context, caller domain.User, deploy
 	return f, size, fmt.Sprintf("%s-%s.tar.gz", app.Name, short), nil
 }
 
-func NewApprovalService(records ApprovalRecords, lookups ApprovalLookups, decider SignedDecider, notifier AlertNotifier, keys []domain.ApproverKey) *ApprovalService {
+// ApproverKeySource gives the approver keys at the moment they're needed:
+// those from PLATFORM_APPROVER_KEYS and those added in the Portal (DEC-038).
+type ApproverKeySource interface {
+	Keys() []domain.ApproverKey
+}
+
+// StaticApproverKeys is a fixed set of keys.
+type StaticApproverKeys []domain.ApproverKey
+
+func (k StaticApproverKeys) Keys() []domain.ApproverKey { return k }
+
+func NewApprovalService(records ApprovalRecords, lookups ApprovalLookups, decider SignedDecider, notifier AlertNotifier, keys ApproverKeySource) *ApprovalService {
 	return &ApprovalService{records: records, lookups: lookups, decider: decider, notifier: notifier, keys: keys, now: time.Now}
 }
 
@@ -127,7 +138,7 @@ type ApprovalRequest struct {
 
 func (s *ApprovalService) keysOf(user domain.User) []domain.ApproverKey {
 	out := []domain.ApproverKey{}
-	for _, k := range s.keys {
+	for _, k := range s.keys.Keys() {
 		if strings.EqualFold(k.Email, user.Email) {
 			out = append(out, k)
 		}
@@ -259,7 +270,7 @@ func (s *ApprovalService) Decide(ctx context.Context, caller domain.User, deploy
 // deployment is waiting for them, and how to review it.
 func (s *ApprovalService) NotifyApprovers(ctx context.Context, app domain.Application, deployment domain.Deployment) {
 	seen := map[string]bool{}
-	for _, k := range s.keys {
+	for _, k := range s.keys.Keys() {
 		if seen[k.Email] {
 			continue
 		}

@@ -310,93 +310,289 @@ button.button-signout:hover:not(:disabled) {
   }
 }
 
-/* ───────────────────────── Signed-out (auth) shell ───────────────────────── */
+/* ───────────────────────── Signed-out (auth) pages ───────────────────────── */
+/* Sign-in, register and the forced new password: a dark hero beside a light
+   panel, after the Innovation Team's InnoStorm sign-in. Its own ink and
+   orange, kept to these pages. */
 
-.auth-shell {
-  min-height: 100vh;
+.auth {
+  --auth-ink-950: #0b1220;
+  --auth-ink-900: #0f172a;
+  --auth-ink-800: #1e293b;
+  --auth-ink-700: #334155;
+  --auth-orange: #ea580c;
+  --auth-orange-text: #c2410c;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  min-height: 100dvh;
+}
+
+.auth > * {
+  min-width: 0;
+}
+
+.auth-hero {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: var(--space-7) var(--space-4);
-  background-color: var(--navy);
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-7);
+  color: #fff;
+  background: var(--auth-ink-950);
   background-image:
-    radial-gradient(ellipse 60% 50% at 85% 0%, rgba(181, 83, 26, 0.28), transparent 70%),
-    radial-gradient(ellipse 55% 45% at 0% 100%, rgba(47, 111, 176, 0.3), transparent 70%),
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-  background-size:
-    auto,
-    auto,
-    32px 32px,
-    32px 32px;
+    radial-gradient(900px 500px at 110% -10%, rgba(234, 88, 12, 0.45), transparent 60%),
+    radial-gradient(700px 400px at -10% 110%, rgba(3, 105, 161, 0.4), transparent 60%),
+    linear-gradient(160deg, var(--auth-ink-950), var(--auth-ink-800));
 }
 
-.auth-brand {
-  margin-bottom: var(--space-5);
+.auth-hero .grid-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(at 70% 30%, #000 20%, transparent 70%);
 }
 
-.auth-brand .app-title {
-  font-size: 18px;
+.auth-hero > * {
+  position: relative;
+}
+
+.auth-hero-brand {
+  display: flex;
+  align-items: center;
   gap: var(--space-3);
 }
 
-.auth-brand .brand-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+.auth-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--auth-orange);
+  color: var(--auth-ink-950);
+  font: 700 12px/1 var(--font-heading);
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 20px -6px rgba(234, 88, 12, 0.7);
 }
 
-.auth-main {
-  width: 100%;
-  display: flex;
-  justify-content: center;
+.auth-brand-name {
+  font: 700 18px/1.2 var(--font-heading);
+  letter-spacing: -0.01em;
 }
 
-.auth-main .page {
+.auth-eyebrow {
   margin: 0;
-  max-width: 440px;
-  padding: var(--space-6);
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fdba74;
 }
 
-.auth-main .page h1 {
-  font-size: 24px;
-  margin-bottom: var(--space-2);
+.auth-title {
+  margin: var(--space-3) 0 0;
+  max-width: 20ch;
+  font: 700 clamp(34px, 4vw, 56px) / 1.08 var(--font-heading);
+  letter-spacing: -0.02em;
+  color: #fff;
 }
 
-.auth-main form {
+.auth-title em {
+  font-style: normal;
+  color: var(--auth-orange);
+}
+
+.auth-tagline {
+  margin: var(--space-4) 0 0;
+  max-width: 44ch;
+  font-size: 17px;
+  color: #cbd5e1;
+}
+
+.auth-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  margin-top: var(--space-7);
+}
+
+.auth-pillar {
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.auth-pillar svg {
+  color: var(--auth-orange);
+}
+
+.auth-pillar strong {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: 14px;
+}
+
+.auth-pillar span {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.auth-foot {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.auth-panel {
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: #f8fafc;
+}
+
+.auth-card {
+  width: min(100%, 420px);
+}
+
+/* The pages inside keep their markup; here they lose the card look. */
+.auth-card .page {
+  margin: 0;
+  max-width: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.auth-card h1 {
+  margin: 0;
+  font-size: 32px;
+  color: var(--auth-ink-900);
+}
+
+.auth-card .lede {
+  margin: var(--space-2) 0 var(--space-6);
+  color: #475569;
+}
+
+.auth-card form {
+  display: grid;
+  gap: var(--space-4);
   margin-top: var(--space-5);
 }
 
-.auth-main form button[type="submit"] {
-  width: 100%;
-  min-height: 44px;
-  margin-top: var(--space-2);
-  font-size: 15px;
+.auth-card .lede + form {
+  margin-top: 0;
 }
 
-.auth-main form + .hint {
+.auth-card form label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--auth-ink-900);
+}
+
+.auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-height: 44px;
+  font-size: 16px;
+  border-color: #cbd5e1;
+}
+
+.auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus {
+  border-color: var(--auth-orange);
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.18);
+}
+
+.auth-card form button[type="submit"] {
+  width: 100%;
+  min-height: 48px;
+  font-size: 16px;
+  background: var(--auth-ink-900);
+  border-color: var(--auth-ink-900);
+  color: #fff;
+}
+
+.auth-card form button[type="submit"]:hover:not(:disabled) {
+  background: var(--auth-ink-700);
+  border-color: var(--auth-ink-700);
+}
+
+.auth-card form + .hint,
+.auth-alt {
   margin: var(--space-5) 0 0;
   padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid #e2e8f0;
   text-align: center;
+  color: #475569;
 }
 
-@media (max-width: 640px) {
-  .auth-shell {
-    padding: var(--space-6) var(--space-4);
+.auth-card a {
+  color: var(--auth-orange-text);
+}
+
+.link-button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  color: var(--auth-orange-text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+  background: none;
+  color: var(--auth-ink-900);
+}
+
+@media (max-width: 1023px) {
+  .auth {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .auth-main .page {
-    padding: var(--space-5);
+  .auth-hero {
+    padding: var(--space-6) var(--space-5);
   }
 
-  .auth-brand .app-title {
-    font-size: 16px;
+  .auth-title {
+    font-size: 34px;
   }
+
+  .auth-pillars {
+    display: none;
+  }
+}
+
+/* The administrators' Users page. */
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.stack-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 640px;
+  margin-top: var(--space-4);
+}
+
+.stack-form textarea {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.stack-form .button-primary {
+  justify-self: start;
 }
 
 /* ───────────────────────── Page layout ───────────────────────── */

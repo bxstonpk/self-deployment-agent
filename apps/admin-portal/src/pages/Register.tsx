@@ -44,7 +44,7 @@ export function Register() {
   return (
     <div className="page page-narrow">
       <h1>Create an account</h1>
-      <p className="hint">
+      <p className="lede">
         You need the enrollment code IT gave you. If you used the platform before passwords existed, register with
         the same email — your applications stay yours.
       </p>

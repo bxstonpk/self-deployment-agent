@@ -43,6 +43,8 @@ type RouterConfig struct {
 	// Auth serves /auth/*. Nil under the dev-header mode, which has no
 	// accounts to sign in to.
 	Auth *AuthHandler
+	// Access: administrators and approver keys set in the Portal (DEC-038).
+	Access *AccessHandler
 	// AuthMode is "token" (real authentication: Portal sessions and
 	// machine API keys) or "dev-header" (the old self-declared identity,
 	// kept only for local test scripts and refused outside
@@ -108,6 +110,13 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			if cfg.Auth != nil {
 				r.Get("/users", cfg.Auth.ListAccounts)
 				r.Post("/users/{id}/password-reset", cfg.Auth.ResetPassword)
+			}
+			if cfg.Access != nil {
+				r.Get("/access", cfg.Access.Get)
+				r.Put("/access/admins/{id}", cfg.Access.GrantAdmin)
+				r.Delete("/access/admins/{id}", cfg.Access.RevokeAdmin)
+				r.Post("/access/keys", cfg.Access.AddKey)
+				r.Delete("/access/keys/{id}", cfg.Access.RevokeKey)
 			}
 			if cfg.Concerns != nil {
 				r.Post("/applications/{id}/concerns", cfg.Concerns.Raise)

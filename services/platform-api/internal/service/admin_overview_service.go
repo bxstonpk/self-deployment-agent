@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"log"
-	"strings"
 	"time"
 
 	"platform-api/internal/domain"
@@ -40,18 +39,6 @@ type HostSource interface {
 // AdminChecker says whether an account is a platform administrator.
 type AdminChecker interface {
 	IsAdmin(email string) bool
-}
-
-// IsAdmin reports whether email is one of PLATFORM_ADMIN_EMAILS. Case
-// doesn't matter: an email address's domain never does, and nobody types
-// their own address in two cases on purpose.
-func (d *EmailAdminDirectory) IsAdmin(email string) bool {
-	for _, e := range d.emails {
-		if strings.EqualFold(strings.TrimSpace(e), strings.TrimSpace(email)) {
-			return true
-		}
-	}
-	return false
 }
 
 type AdminOverview struct {

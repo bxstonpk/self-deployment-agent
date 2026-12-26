@@ -108,7 +108,7 @@ type DeploymentService struct {
 	// platform administrator's key (DecideSignedApproval) moves one on;
 	// notifyApprovers tells those administrators one is waiting.
 	approvalEnvs    map[domain.Environment]bool
-	signedApprovals bool
+	signedApprovals func() bool
 	notifyApprovers func(ctx context.Context, app domain.Application, deployment domain.Deployment)
 
 	// promoted: see SetPromotionHook.
@@ -125,8 +125,11 @@ func (s *DeploymentService) SetApprovalEnvironments(envs []domain.Environment) {
 
 // RequireSignedApprovals makes signed decisions the only way through the
 // approval gate, and tells the approvers whenever one is waiting.
-func (s *DeploymentService) RequireSignedApprovals(notify func(ctx context.Context, app domain.Application, deployment domain.Deployment)) {
-	s.signedApprovals = true
+//
+// enabled is asked at each decision: approvals are signed while there is an
+// approver key, from the settings or added in the Portal (DEC-038).
+func (s *DeploymentService) RequireSignedApprovals(enabled func() bool, notify func(ctx context.Context, app domain.Application, deployment domain.Deployment)) {
+	s.signedApprovals = enabled
 	s.notifyApprovers = notify
 }
 
@@ -442,7 +445,7 @@ func (s *DeploymentService) DecideApproval(ctx context.Context, deploymentID, ap
 	if deployment.Status != domain.DeploymentPendingApproval {
 		return domain.Deployment{}, domain.ErrDeploymentNotPendingApproval
 	}
-	if s.signedApprovals {
+	if s.signedApprovals != nil && s.signedApprovals() {
 		return domain.Deployment{}, domain.ErrSignedApprovalRequired
 	}
 	if err := s.requireOwner(ctx, deployment.ApplicationID, approverID); err != nil {

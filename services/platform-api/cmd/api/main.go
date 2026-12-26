@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 	// BACKUP_TIMEZONE needs the zone database, and the runtime image
@@ -130,15 +129,15 @@ func main() {
 	notificationService := service.NewNotificationService(notificationRepo, ownerRepo)
 	backupService.SetNotifier(notificationService)
 	backupService.SetWaker(databaseService.Wake)
+	// Administrators and approver keys: from the settings, plus those set in
+	// the Portal (DEC-038), read now and after every change.
 	admins := service.NewEmailAdminDirectory(userRepo, cfg.AdminEmails)
-	isApprover := func(email string) bool {
-		for _, k := range cfg.ApproverKeys {
-			if strings.EqualFold(k.Email, email) {
-				return true
-			}
-		}
-		return false
+	admins.SetApproverKeys(cfg.ApproverKeys)
+	accessRepo := postgres.NewAccessRepo(pool)
+	if err := admins.SetStore(ctx, accessRepo); err != nil {
+		log.Printf("access: read the Portal's administrators and approver keys: %v", err)
 	}
+	isApprover := admins.IsApprover
 	alertRepo := postgres.NewAlertRepo(pool)
 	alertService := service.NewAlertService(alertRepo, applicationRepo, ownerRepo, notificationService, admins,
 		cfg.Alerts, func() (float64, error) { return hostdisk.UsedPercent(cfg.BackupDir) })
@@ -265,21 +264,23 @@ func main() {
 	resources.SetHandoffs(handoffService)
 	log.Printf("test runs: %d at a time, each service %d MB and %.1f CPUs, at most %s a run",
 		cfg.TestRunConcurrent, cfg.TestRunMemoryMB, cfg.TestRunCPUs, cfg.TestRunTimeout)
-	var approvalHandler *httpapi.ApprovalHandler
-	if len(cfg.ApproverKeys) > 0 {
-		approvalService := service.NewApprovalService(postgres.NewDeploymentApprovalRepo(pool), service.ApprovalLookups{
-			Deployments: deploymentRepo, Builds: buildRepo, Apps: applicationRepo, Users: userRepo,
-		}, deployService, notificationService, cfg.ApproverKeys)
-		approvalService.SetSourceStore(sources)
-		deployService.RequireSignedApprovals(approvalService.NotifyApprovers)
-		approvalHandler = httpapi.NewApprovalHandler(approvalService, deployHandler)
-		for _, k := range cfg.ApproverKeys {
+	// Approvals are signed while there is any approver key, from the
+	// settings or the Portal; with none, an application's owner approves.
+	approvalService := service.NewApprovalService(postgres.NewDeploymentApprovalRepo(pool), service.ApprovalLookups{
+		Deployments: deploymentRepo, Builds: buildRepo, Apps: applicationRepo, Users: userRepo,
+	}, deployService, notificationService, admins)
+	approvalService.SetSourceStore(sources)
+	deployService.RequireSignedApprovals(admins.HasApproverKeys, approvalService.NotifyApprovers)
+	approvalHandler := httpapi.NewApprovalHandler(approvalService, deployHandler)
+	if keys := admins.Keys(); len(keys) > 0 {
+		for _, k := range keys {
 			log.Printf("approvals: %v deployments need a decision signed by an approver key; %s holds %s",
 				cfg.ApprovalEnvironments, k.Email, k.Fingerprint)
 		}
 	} else {
-		log.Printf("approvals: no PLATFORM_APPROVER_KEYS — an application's own owner approves its %v deployments", cfg.ApprovalEnvironments)
+		log.Printf("approvals: no approver keys yet — an application's own owner approves its %v deployments", cfg.ApprovalEnvironments)
 	}
+	accessHandler := httpapi.NewAccessHandler(service.NewAccessService(admins, accessRepo, userRepo, auditService, notificationService))
 
 	// The administrators' dashboard: the host's own CPU and memory, read
 	// every 5s and kept for 15 minutes.
@@ -303,7 +304,7 @@ func main() {
 	adminHandler := httpapi.NewAdminHandler(adminService, cfg.PublicBaseURL)
 	adminHandler.SetLifecycle(lifecycleService)
 
-	policyHandler := httpapi.NewPolicyHandler(cfg.ApprovalEnvironments, cfg.ApproverKeys)
+	policyHandler := httpapi.NewPolicyHandler(cfg.ApprovalEnvironments, admins.Keys)
 	policyHandler.SetDevCopies(true)
 	proxyHandler := httpapi.NewProxyHandler(scaleService, trafficRecorder)
 
@@ -343,6 +344,7 @@ func main() {
 		Sources:            sourceHandler,
 		Handoffs:           httpapi.NewHandoffHandler(handoffService),
 		Auth:               authHandler,
+		Access:             accessHandler,
 		AuthMode:           cfg.AuthMode,
 		PlatformEnv:        cfg.PlatformEnv,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,

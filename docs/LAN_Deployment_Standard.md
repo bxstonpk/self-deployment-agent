@@ -222,9 +222,13 @@ their machine (`DEC-017`).
 1. Once, on the administrator's machine, after the installer: run
    `company-deploy approver keygen`, choose a passphrase, and keep an
    offline copy of the key file.
-2. Put the line it prints in the host's `.env` as
-   `PLATFORM_APPROVER_KEYS=…`, add the same email to
-   `PLATFORM_ADMIN_EMAILS`, and run `docker compose up -d platform-api`.
+2. An administrator pastes the line it prints on the Portal's **Users**
+   page (**Approver keys → Add approver key**), and can make the same
+   account an administrator there. It takes effect at once, with no
+   restart (`DEC-038`). Putting the line in the host's `.env` as
+   `PLATFORM_APPROVER_KEYS=…` (and the email in `PLATFORM_ADMIN_EMAILS`)
+   still works, needs `docker compose up -d platform-api`, and can't be
+   removed from the Portal.
 3. From then on, `company-deploy approvals` lists what's waiting.
    `company-deploy review <id>` puts everything to read into one folder:
    - the exact source that was built, checked against the SHA-256 you
@@ -390,11 +394,12 @@ keeps neither how they run nor the database's data, which is in a volume.
   someone has imported it. Services outside the LAN can't verify it, and
   can't reach the platform anyway.
 - **Authorization:** owners act on their own applications (`DEC-002`).
-  Platform administrators (`PLATFORM_ADMIN_EMAILS`) see the Dashboard,
+  Platform administrators (`PLATFORM_ADMIN_EMAILS`, plus those made on the
+  Portal's Users page, `DEC-038`) see the Dashboard,
   manage the dependency rules and decide exceptions. They can also suspend
   any running application with a reason (`DEC-030`), and then only an
-  administrator can resume it. Approvers
-  (`PLATFORM_APPROVER_KEYS`) sign deployments.
+  administrator can resume it. Approvers (a key in
+  `PLATFORM_APPROVER_KEYS` or added on the Users page) sign deployments.
 
 ## 7. Known gaps
 

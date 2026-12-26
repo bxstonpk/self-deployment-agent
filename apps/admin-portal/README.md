@@ -1029,3 +1029,41 @@ Vitest covers the same in `src/pages/Password.test.tsx`.
 
 **Not verified:** the notification's appearance on the employee's
 **Notifications** page; the API check confirmed it was created.
+
+### User access control and the sign-in page (DEC-038), verified for real
+
+**Users** (administrators) now also sets who is an administrator and who
+can sign production approvals, effective at once with no `.env` change
+or restart. The API is described in `services/platform-api/README.md`
+(**User access control**).
+
+- **Per account:** **Make administrator**, and **Remove administrator**
+  for one made here. Not for yourself, and not for one marked **.env**
+  (from `PLATFORM_ADMIN_EMAILS`).
+- **Approver keys:**
+  - **The list:** approver, fingerprint, label, and when and by whom it
+    was added (or **.env**).
+  - **Add:** paste the line `company-deploy approver keygen` printed, with
+    an optional label.
+  - **Remove** is only on keys added here, and disabled on the last key.
+  - The text says whether production approvals are signed now, or still
+    by owners while there is no key.
+
+**The signed-out pages** (sign-in, register, setting a new password after
+a reset) use `components/AuthShell.tsx`:
+- after the Innovation Team's InnoStorm sign-in: a dark hero with an
+  orange accent, a grid, the platform's three pillars, and the form on a
+  light panel;
+- stacked on screens under 1024 px, where the pillars are hidden;
+- its colours scoped to `.auth`, so the rest of the Portal is unchanged.
+
+**Verified in a browser** (Playwright through the gateway, 2026-12-26):
+- the sign-in page at 1440 px and 420 px, and signing in through it;
+- making an account an administrator and adding an approver key on
+  **Users**; the last key's **Remove** disabled.
+
+Vitest: `src/pages/Users.test.tsx`.
+
+**Not verified:** **Register** and the forced new-password screen in the
+new layout were not looked at in a browser; they share the component
+and their tests pass.

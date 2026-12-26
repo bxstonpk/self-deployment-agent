@@ -7,6 +7,8 @@ import {
   type AuthSession,
   type AuthUser,
   type AccountSummary,
+  type AccessKey,
+  type AccessOverview,
   type BackupOverview,
   type DatabaseBackup,
   type PendingDevice,
@@ -446,6 +448,28 @@ export function resetPassword(
   userId: string,
 ): Promise<{ user: AuthUser; temporary_password: string }> {
   return request(identity, "POST", `/admin/users/${encodeURIComponent(userId)}/password-reset`);
+}
+
+// User access control (DEC-038): administrators and approver keys.
+export function getAccess(identity: Identity): Promise<AccessOverview> {
+  return request(identity, "GET", "/admin/access");
+}
+
+export function grantAdmin(identity: Identity, userId: string): Promise<{ user: AuthUser }> {
+  return request(identity, "PUT", `/admin/access/admins/${encodeURIComponent(userId)}`);
+}
+
+export function revokeAdmin(identity: Identity, userId: string): Promise<{ user: AuthUser }> {
+  return request(identity, "DELETE", `/admin/access/admins/${encodeURIComponent(userId)}`);
+}
+
+// key: the line `company-deploy approver keygen` printed (email=ed25519:...).
+export function addApproverKey(identity: Identity, key: string, label: string): Promise<{ key: AccessKey }> {
+  return request(identity, "POST", "/admin/access/keys", { json: { key, label } });
+}
+
+export function revokeApproverKey(identity: Identity, keyId: string): Promise<{ key: AccessKey }> {
+  return request(identity, "DELETE", `/admin/access/keys/${encodeURIComponent(keyId)}`);
 }
 
 export function logout(identity: Identity): Promise<void> {
