@@ -153,6 +153,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		if cfg.Sources != nil {
 			r.Get("/{id}/sources", cfg.Sources.List)
 			r.Get("/{id}/sources/{buildId}", cfg.Sources.Source)
+			r.Get("/{id}/checkout", cfg.Sources.Checkout)
 		}
 		if cfg.Handoffs != nil {
 			r.Post("/{id}/handoffs", cfg.Handoffs.Rebuild)

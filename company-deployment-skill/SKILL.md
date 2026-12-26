@@ -1,6 +1,6 @@
 ---
 name: company-deployment
-description: Use when an employee asks to start, create or build a new application for the company, or to deploy, redeploy, roll back, restart, suspend, resume, archive, or delete an application on the company platform. Governs how Claude Code inspects a project, generates deployment.yaml, and drives the Company Deployment MCP server — never infrastructure directly.
+description: Use when an employee asks to start, create or build a new application for the company, to work on or continue an existing application someone else started, or to deploy, redeploy, roll back, restart, suspend, resume, archive, or delete an application on the company platform. Governs how Claude Code inspects a project, generates deployment.yaml, and drives the Company Deployment MCP server — never infrastructure directly.
 ---
 
 # Company Deployment Skill
@@ -81,7 +81,7 @@ Every platform interaction goes through these, and nothing else:
 `delete_application`, `query_audit_log`, `list_notifications`,
 `mark_notification_read`, `get_application_inventory`,
 `get_deployment_activity`, `list_application_owners`,
-`grant_application_access`, `revoke_application_access`.
+`grant_application_access`, `revoke_application_access`, `checkout_application`.
 
 (Thirteen of these are the platform's own documented tool catalog — the
 platform's docs describe this set as "12 tools" in several places while
@@ -202,6 +202,45 @@ platform.** So:
 - **Production is a separate step the employee asks for** when they're
   ready ("ขึ้นใช้งานจริง", "deploy production"). Mention it once; don't
   push it after every change.
+
+## Working on an existing application — checkout
+
+When an employee says they will work on, continue, fix or take over an
+application that already exists on the platform ("จะทำงานต่อแอพ leave",
+"ช่วยแก้ leave ต่อจากพี่สมชาย"), and the project isn't already open on
+this machine:
+
+1. **Find it:** `get_application_inventory`. It lists only applications
+   the employee owns or works on. If it isn't there, they aren't a
+   co-worker on it yet: tell them to ask its owner to add them
+   (`grant_application_access`, `co_owner` or `contributor`). Don't look
+   for another way to get the files.
+2. **Pick a folder:** a new, empty folder for the project (suggest one,
+   e.g. next to their other projects, named after the application). Ask if
+   unsure. `checkout_application` never overwrites anything.
+3. **`checkout_application(application_id, project_path)`.** The platform
+   checks again, server-side, that they are an owner, co-owner or
+   contributor (`UNAUTHORIZED` with `not_a_coworker` otherwise: same advice
+   as step 1). It unpacks the newest successful build's source, from the
+   application or its dev copy, after checking its SHA-256. Pass
+   `build_id` only when the employee wants a specific earlier build.
+4. **Understand it before changing it:** read `REVIEW.md` (workflow,
+   structure, every file), `deployment.yaml` and `STANDARD.md` if present.
+   Tell the employee in a few lines what the application does, which
+   build they got (`built_at`, `build_deployments`) and their role.
+5. **Work as usual from here:** change the code, `check_project`, and
+   `deploy_application` with that `application_id` and `project_path` to
+   dev, then give them the url. Production is a separate step, as always.
+
+What the checkout doesn't have, and what to tell the employee:
+- **No git history**: the platform keeps the files of each build, not
+  commits. Offer to `git init` the folder so their own changes are
+  tracked from here.
+- **No `.env` or secrets**: secrets stay on the platform and reach the
+  application when it runs. Don't ask for them or recreate them.
+- **No merging**: if two people deploy, the later deploy replaces the
+  earlier. Tell them to agree with the other owners who changes what.
+  `list_application_owners` shows who they are.
 
 ## Starting a new application — the company standard
 

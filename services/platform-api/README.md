@@ -2683,6 +2683,25 @@ The approval page only lists deployments still waiting, so once one was approved
 
 Verified on the local stack: `scripts/verify_source_history.py` built a real Go application, deployed it, deployed two versions to its dev copy, and checked that all three builds are listed newest first (dev copy marked) from both the application and the copy, that each archive downloads exactly as uploaded, that another employee gets `403` for the list and a download, and that another application's build is `404` through this one. In a real browser (Playwright, through the gateway), the Portal's **Source** section listed both builds, filtered by Application / Dev copy, and showed `api/main.go` of each with its own content. Unit tests: `internal/service/source_history_service_test.go`. Not verified: the administrator and approver paths against the live stack (unit tests only), and the LAN server (not deployed).
 
+### Checkout (DEC-039, 2026-12-26)
+
+`GET /applications/{id}/checkout[?build=<buildId>]` lets an application's co-workers take its source to carry on with it (MCP tool `checkout_application`).
+
+- **Which source:** the newest build of the application or its dev copy whose status is `succeeded` and whose source was kept, or the build named in `build`. A build of another application, or none at all, is `404 no_source`.
+- **Who:** active owners, co-owners and contributors of the application or its dev copy. Anyone else, **administrators and approvers included**, gets `403 not_a_coworker`. They can still read sources through source history above. No caching: a revoked co-worker is refused on their next call.
+- **The answer:** the archive as uploaded (`application/gzip`, `Cache-Control: no-store`), with `X-Source-SHA256`, `X-Build-ID`, `X-Build-Started-At`, `X-Build-Dev-Copy`, `X-Application-ID` and `X-Application-Name` (always the application, even when the build is the dev copy's), `X-Ownership-Role`, and `X-Build-Deployments` (`env:status,...`).
+- **Audit:** `source.checkout` on the application, naming the build.
+
+Verified on the local stack: `services/mcp-server/scripts/verify_checkout.py` (18 checks, real MCP server over stdio, platform-api restarted with a throwaway administrator and approver key):
+- An owner built a Go application (v1) and deployed v2 to its dev copy.
+- An employee not on it got `UNAUTHORIZED`, and nothing was written.
+- Made a contributor, they checked out v2's files byte for byte, named as the application with role contributor; a non-empty folder was refused; `build_id` gave v1.
+- The administrator and the approver got `403 not_a_coworker`; the owner got the archive.
+- After revocation the former contributor was refused.
+- The audit log showed three `source.checkout` entries.
+
+Unit tests: `internal/service/checkout_test.go`. Not verified: the LAN server (not deployed), and a checkout followed by a real deploy from the checked-out folder (the deploy path itself is unchanged).
+
 The platform owner decided that deployments needing approval (production)
 are approved by the platform administrator, who holds the private key. The
 platform only ever has the public key:

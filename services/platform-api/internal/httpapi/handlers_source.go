@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -90,4 +91,46 @@ func (h *SourceHandler) Source(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
+}
+
+// Checkout is GET /applications/{id}/checkout[?build=<id>]: the source for a
+// co-worker to carry on the work (DEC-039). Owners, co-owners and
+// contributors only. What the archive is travels in headers, so a client
+// can check the SHA-256 before unpacking it.
+func (h *SourceHandler) Checkout(w http.ResponseWriter, r *http.Request) {
+	caller, ok := UserFromContext(r.Context())
+	if !ok {
+		writeUnauthorized(w, domain.ErrInvalidToken)
+		return
+	}
+	res, err := h.svc.Checkout(r.Context(), caller, chi.URLParam(r, "id"), r.URL.Query().Get("build"))
+	switch {
+	case errors.Is(err, service.ErrNotACoworker):
+		writeError(w, http.StatusForbidden, "not_a_coworker", err.Error())
+		return
+	case errors.Is(err, domain.ErrNotFound):
+		writeError(w, http.StatusNotFound, "no_source", "no kept source for that build: build it once first, or pick another build")
+		return
+	case err != nil:
+		writeSourceError(w, err)
+		return
+	}
+	defer res.Archive.Close()
+	envs := []string{}
+	for _, d := range res.Deployments {
+		envs = append(envs, string(d.Environment)+":"+string(d.Status))
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Length", strconv.FormatInt(res.Size, 10))
+	w.Header().Set("X-Source-SHA256", res.SHA256)
+	w.Header().Set("X-Build-ID", res.Build.ID)
+	w.Header().Set("X-Build-Started-At", rfc3339(res.Build.StartedAt))
+	w.Header().Set("X-Build-Dev-Copy", strconv.FormatBool(res.DevCopy))
+	w.Header().Set("X-Application-ID", res.ApplicationID)
+	w.Header().Set("X-Application-Name", res.ApplicationName)
+	w.Header().Set("X-Ownership-Role", string(res.Role))
+	w.Header().Set("X-Build-Deployments", strings.Join(envs, ","))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, res.Archive)
 }

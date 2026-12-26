@@ -36,6 +36,7 @@ from .tools import (
     application,
     audit_log,
     auth,
+    checkout,
     concerns,
     deployment,
     discovery,
@@ -235,6 +236,21 @@ def build_server(client: PlatformClient, idempotency: IdempotencyStore) -> MCPSe
         return await run(
             audit("scaffold_project", params, application_id),
             governance.scaffold_project(client, application_id, project_path, deploy=deploy, idempotency=idempotency),
+        )
+
+    @mcp.tool()
+    async def checkout_application(application_id: str, project_path: str, build_id: str | None = None) -> dict[str, Any]:
+        """Take an existing application's source to carry on its work: when
+        the employee says they will work on an application someone else
+        started (they must be its owner, co-owner or contributor; the
+        platform refuses anyone else). Unpacks the newest successful build's
+        source (or build_id's) into project_path, a new or empty absolute
+        folder; nothing is overwritten. Then read REVIEW.md, work there, and
+        deploy_application to dev as usual."""
+        params = {"application_id": application_id, "project_path": project_path, "build_id": build_id}
+        return await run(
+            audit("checkout_application", params, application_id),
+            checkout.checkout_application(client, application_id, project_path, build_id),
         )
 
     @mcp.tool()

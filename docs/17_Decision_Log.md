@@ -72,6 +72,7 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | DEC-036 | Operational | Scheduled runs: the platform wakes an application and calls its endpoint | Platform owner | Before Production Go-Live | **Decided (2026-12-14)** |
 | DEC-037 | Identity & Access | Changing a password, and an administrator's reset of one | Platform owner | Before Production Go-Live | **Decided (2026-12-26)** |
 | DEC-038 | Identity & Access | User access control: administrators and approver keys set in the Portal | Platform owner | Before Production Go-Live | **Decided (2026-12-26)** |
+| DEC-039 | Identity & Access | Checkout: an application's co-workers pull its source to carry on with it | Platform owner | Before Production Go-Live | **Decided (2026-12-26)** |
 
 ---
 
@@ -495,6 +496,18 @@ Decision IDs (`DEC-001`, `DEC-002`, …) are numbered sequentially and are owned
 | Decision Owner | Platform owner |
 | Status | **Decided (2026-12-26)** |
 | Resolution | **Asked for by the owner; (c).** Amends DEC-002 and DEC-017. <br>• **Administrators:** an administrator makes any account an administrator on the Portal's **Users** page (`PUT /admin/access/admins/{id}`) and removes one made there (`DELETE`). Not their own access, so at least one administrator always remains. Those in `PLATFORM_ADMIN_EMAILS` are always administrators and can't be removed in the Portal. <br>• **Approver keys:** an administrator pastes the line `company-deploy approver keygen` printed (`email=ed25519:<base64>`) (`POST /admin/access/keys`). The email must be an account's, and a key already in use, under any email, is refused. Only the public key is stored (table `approver_keys`); the private key never leaves the approver's machine, as before. A removed key stays as a row, marked revoked, so past approvals' fingerprints still name their owner. Keys in `PLATFORM_APPROVER_KEYS` can't be removed in the Portal. <br>• **Never the last key:** with no key at all, owners approve their own production deployments (DEC-017's fallback). So the Portal refuses to remove the last key (`409 last_approver_key`). Adding the first key makes signed approval required at once. <br>• **At once, no restart:** platform-api keeps the Portal's grants in memory, read at start and after every change, and checks them on every request. <br>• **Who and how:** administrators only, from a Portal session (an API key gets `403 session_required`). Every change is audited (`access.grant_admin`, `access.revoke_admin`, `access.add_approver_key`, `access.revoke_approver_key`) and told to every administrator and approver and to the account concerned, so a change nobody expected is seen. <br>• **The risk accepted:** before, adding an approver needed someone with access to the host. Now a stolen administrator session can add a key and approve production with it. That is mitigated by the notifications, the audit trail and session-only access, not prevented. There is no setting to turn the Portal's part off; that is an open item if a host needs the old guarantee back. <br>Rejected: (a) is what the owner asked to replace. (b) loses the fixed base that keeps the platform from being locked out. |
+| Target Phase | Before Production Go-Live |
+
+#### DEC-039 — Checkout: an Application's Co-workers Pull Its Source
+
+| Field | Detail |
+|---|---|
+| Topic | Someone added to an application (`grant_application_access`) telling Claude Code "I'll work on this app" and getting its files |
+| Question | Who may pull an application's source onto their machine, and which source? |
+| Options Considered | (a) Same readers as source history: owners, administrators and approvers. (b) Only the application's own co-workers: active owners, co-owners and contributors. (c) Anyone signed in. |
+| Decision Owner | Platform owner |
+| Status | **Decided (2026-12-26)** |
+| Resolution | **Asked for by the owner; (b).** <br>• `GET /applications/{id}/checkout[?build=]` serves the source archive of the newest successful build of the application **or its dev copy** (or the build named), with its SHA-256 and which build it is in headers. MCP tool `checkout_application` unpacks it into a new, empty folder after checking the hash and refusing unsafe paths and links; the skill says when to use it. <br>• **Who:** an active owner, co-owner or contributor of the application or its dev copy, checked by the platform on every call. Anyone else gets `403 not_a_coworker`, including administrators and approvers: they read sources to review them (source history, DEC-017), which is not taking a copy to work on. A revoked co-worker is refused at once. <br>• **Audit:** every checkout is recorded (`source.checkout`, on the application, with the build). <br>• **What it is not:** no git history, no `.env` or secrets (the upload never had them), and no merging: if two co-workers deploy, the later deploy replaces the earlier, as before. <br>• It changes the MCP server and skill, so every employee updates their client once. <br>Rejected: (a) gives administrators and approvers a working copy nobody asked for. (c) defeats ownership. |
 | Target Phase | Before Production Go-Live |
 ---
 

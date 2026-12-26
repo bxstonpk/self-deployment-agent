@@ -310,8 +310,10 @@ func main() {
 
 	// Every build's kept source, readable at any time (not only while it
 	// waits for approval): the application's and its dev copy's.
-	sourceHandler := httpapi.NewSourceHandler(service.NewSourceHistoryService(applicationRepo, ownerRepo, buildRepo,
-		deploymentRepo, sources, devCopyRepo, userRepo, admins, isApprover))
+	sourceHistory := service.NewSourceHistoryService(applicationRepo, ownerRepo, buildRepo,
+		deploymentRepo, sources, devCopyRepo, userRepo, admins, isApprover)
+	sourceHistory.SetAudit(auditService)
+	sourceHandler := httpapi.NewSourceHandler(sourceHistory)
 
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		Authenticator:      authenticator,
