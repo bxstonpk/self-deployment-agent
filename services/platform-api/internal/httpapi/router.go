@@ -93,6 +93,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 				r.Get("/device/{userCode}", cfg.Auth.GetDevice)
 				r.Post("/device/{userCode}/approve", cfg.Auth.ApproveDevice)
 				r.Post("/device/{userCode}/deny", cfg.Auth.DenyDevice)
+				r.Post("/password", cfg.Auth.ChangePassword)
 			})
 		})
 	}
@@ -104,6 +105,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			r.Get("/overview", cfg.Admin.Overview)
 			r.Post("/applications/{id}/suspend", cfg.Admin.Suspend)
 			r.Post("/applications/{id}/resume", cfg.Admin.Resume)
+			if cfg.Auth != nil {
+				r.Get("/users", cfg.Auth.ListAccounts)
+				r.Post("/users/{id}/password-reset", cfg.Auth.ResetPassword)
+			}
 			if cfg.Concerns != nil {
 				r.Post("/applications/{id}/concerns", cfg.Concerns.Raise)
 				r.Get("/concerns", cfg.Concerns.All)

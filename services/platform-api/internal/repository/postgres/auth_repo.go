@@ -22,7 +22,7 @@ func NewAuthRepo(pool *pgxpool.Pool) *AuthRepo {
 	return &AuthRepo{pool: pool}
 }
 
-const userColumns = `id, full_name, email, COALESCE(department_id::text, ''), status, created_at`
+const userColumns = `id, full_name, email, COALESCE(department_id::text, ''), status, created_at, password_must_change`
 
 // UserByEmail matches case-insensitively and, if the old exact-match
 // header identity left two rows differing only in case, picks the
@@ -35,7 +35,7 @@ func (r *AuthRepo) UserByEmail(ctx context.Context, email string) (domain.User, 
 		SELECT `+userColumns+`, password_hash
 		FROM users WHERE lower(email) = lower($1)
 		ORDER BY created_at LIMIT 1
-	`, email).Scan(&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt, &hash)
+	`, email).Scan(&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt, &u.PasswordMustChange, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrNotFound
 	}
@@ -56,7 +56,7 @@ func (r *AuthRepo) CreateUser(ctx context.Context, email, fullName, departmentID
 		VALUES ($1, $2, $3, $4, now())
 		RETURNING `+userColumns,
 		fullName, email, departmentID, passwordHash,
-	).Scan(&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt)
+	).Scan(&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt, &u.PasswordMustChange)
 	if err != nil {
 		return domain.User{}, fmt.Errorf("create user: %w", err)
 	}
@@ -79,6 +79,59 @@ func (r *AuthRepo) ClaimUser(ctx context.Context, userID, passwordHash string) (
 func (r *AuthRepo) RecordLogin(ctx context.Context, userID string) error {
 	_, err := r.pool.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
 	return err
+}
+
+// SetPassword replaces an account's password (DEC-037). mustChange marks a
+// temporary one an administrator made.
+func (r *AuthRepo) SetPassword(ctx context.Context, userID, passwordHash string, mustChange bool) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE users SET password_hash = $2, password_set_at = now(), password_must_change = $3, last_modified_at = now()
+		WHERE id = $1
+	`, userID, passwordHash, mustChange)
+	if err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// RevokeSessions ends the account's Portal sessions, all but keep (the one
+// the change was made with, if any). API keys, a machine's, are kept.
+func (r *AuthRepo) RevokeSessions(ctx context.Context, userID, keep string) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE credentials SET revoked_at = now()
+		WHERE user_id = $1 AND kind = 'session' AND revoked_at IS NULL AND expires_at > now()
+		  AND id::text <> $2
+	`, userID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ListAccounts is every account, for administrators (DEC-037).
+func (r *AuthRepo) ListAccounts(ctx context.Context) ([]domain.AccountSummary, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT u.id::text, u.email, u.full_name, COALESCE(d.name, ''), u.status, u.password_hash IS NOT NULL,
+		       u.password_must_change, u.password_set_at, u.created_at, u.last_login_at
+		FROM users u LEFT JOIN departments d ON d.id = u.department_id
+		ORDER BY lower(u.email)`)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.AccountSummary{}
+	for rows.Next() {
+		var a domain.AccountSummary
+		if err := rows.Scan(&a.ID, &a.Email, &a.FullName, &a.Department, &a.Status, &a.HasPassword,
+			&a.PasswordMustChange, &a.PasswordSetAt, &a.CreatedAt, &a.LastLoginAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 const credentialColumns = `id, user_id, kind, name, token_prefix, created_at, expires_at, last_used_at, revoked_at`
@@ -115,12 +168,12 @@ func (r *AuthRepo) CredentialByHash(ctx context.Context, tokenHash string) (doma
 	var kind string
 	err := r.pool.QueryRow(ctx, `
 		SELECT c.id, c.user_id, c.kind, c.name, c.token_prefix, c.created_at, c.expires_at, c.last_used_at, c.revoked_at,
-		       u.id, u.full_name, u.email, COALESCE(u.department_id::text, ''), u.status, u.created_at
+		       u.id, u.full_name, u.email, COALESCE(u.department_id::text, ''), u.status, u.created_at, u.password_must_change
 		FROM credentials c JOIN users u ON u.id = c.user_id
 		WHERE c.token_hash = $1
 	`, tokenHash).Scan(
 		&c.ID, &c.UserID, &kind, &c.Name, &c.Prefix, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.RevokedAt,
-		&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt,
+		&u.ID, &u.FullName, &u.Email, &u.DepartmentID, &u.Status, &u.CreatedAt, &u.PasswordMustChange,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Credential{}, domain.User{}, domain.ErrInvalidToken

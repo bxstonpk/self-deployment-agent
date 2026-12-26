@@ -41,6 +41,16 @@ type AuthRepository interface {
 	DecideDevice(ctx context.Context, id, userID string, approve bool) (domain.DeviceAuthorization, error)
 	ClaimApprovedDevice(ctx context.Context, id string) (string, error)
 	SetDeviceCredential(ctx context.Context, id, credentialID string) error
+
+	// Changing and resetting passwords (DEC-037).
+	SetPassword(ctx context.Context, userID, passwordHash string, mustChange bool) error
+	RevokeSessions(ctx context.Context, userID, keep string) (int64, error)
+	ListAccounts(ctx context.Context) ([]domain.AccountSummary, error)
+}
+
+// AuthNotifier tells an account's owner their password was reset.
+type AuthNotifier interface {
+	NotifyUser(ctx context.Context, recipientUserID string, category domain.NotificationCategory, title, detail, resourceType, resourceID string)
 }
 
 type AuthDepartments interface {
@@ -94,6 +104,17 @@ type AuthService struct {
 
 	mu       sync.Mutex
 	failures map[string][]time.Time // lower-cased email -> recent failed sign-ins
+
+	// DEC-037: who may reset another account's password, who approves
+	// (shown in the account list), and how the account's owner is told.
+	isAdmin    func(email string) bool
+	isApprover func(email string) bool
+	notifier   AuthNotifier
+}
+
+// SetAccountAdmin wires what resetting passwords needs (DEC-037).
+func (s *AuthService) SetAccountAdmin(isAdmin, isApprover func(email string) bool, notifier AuthNotifier) {
+	s.isAdmin, s.isApprover, s.notifier = isAdmin, isApprover, notifier
 }
 
 func NewAuthService(repo AuthRepository, users AuthUsers, departments AuthDepartments, audit AuditRecorder, policy AuthPolicy) *AuthService {
@@ -238,12 +259,9 @@ func (s *AuthService) Register(ctx context.Context, req RegisterRequest) (Issued
 	if !s.emailAllowed(email) {
 		return IssuedCredential{}, domain.ErrEmailNotAllowed
 	}
-	if n := len(req.Password); n < 10 || n > 72 { // bcrypt reads at most 72 bytes
-		return IssuedCredential{}, domain.ErrWeakPassword
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := hashPassword(req.Password)
 	if err != nil {
-		return IssuedCredential{}, fmt.Errorf("hash password: %w", err)
+		return IssuedCredential{}, err
 	}
 
 	existing, existingHash, err := s.repo.UserByEmail(ctx, email)
@@ -548,4 +566,166 @@ func (s *AuthService) PollDevice(ctx context.Context, deviceCode string) (Issued
 	s.record(ctx, user.ID, domain.AuditActionIssueAPIKey, issued.Credential.ID, domain.AuditSuccess,
 		fmt.Sprintf("%q via device approval, expires %s", issued.Credential.Name, issued.Credential.ExpiresAt.Format(time.RFC3339)))
 	return issued, nil
+}
+
+// hashPassword checks the length rule and hashes. bcrypt reads at most 72
+// bytes, so a longer password would be cut short without a word.
+func hashPassword(password string) (string, error) {
+	if n := len(password); n < 10 || n > 72 {
+		return "", domain.ErrWeakPassword
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("hash password: %w", err)
+	}
+	return string(hash), nil
+}
+
+func (s *AuthService) recordOn(ctx context.Context, actorID string, action domain.AuditAction, resourceType, resourceID string, outcome domain.AuditOutcome, detail string) {
+	if s.audit == nil || actorID == "" {
+		return
+	}
+	if err := s.audit.Record(ctx, domain.AuditEntry{
+		ActorUserID: actorID, Action: action, ResourceType: resourceType,
+		ResourceID: resourceID, Outcome: outcome, Detail: detail,
+	}); err != nil {
+		log.Printf("auth: audit %s: %v", action, err)
+	}
+}
+
+// ChangePassword sets a new password for the signed-in account (DEC-037).
+// The current one is required, even for a temporary password an
+// administrator made, and a wrong one counts toward the sign-in lockout.
+// Every other Portal session of the account ends; the one used stays, and
+// machines' API keys are kept. Returns how many sessions ended.
+func (s *AuthService) ChangePassword(ctx context.Context, user domain.User, cred domain.Credential, current, next string) (int64, error) {
+	if err := requireSession(cred); err != nil {
+		return 0, err
+	}
+	email := normalizeEmail(user.Email)
+	if s.lockedOut(email) {
+		return 0, domain.ErrAccountLocked
+	}
+	_, hash, err := s.repo.UserByEmail(ctx, email)
+	if err != nil {
+		return 0, err
+	}
+	if hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(current)) != nil {
+		s.noteFailure(email)
+		s.recordOn(ctx, user.ID, domain.AuditActionChangePassword, "user", user.ID, domain.AuditFailure, "wrong current password")
+		return 0, domain.ErrWrongCurrentPassword
+	}
+	if current == next {
+		return 0, domain.ErrSamePassword
+	}
+	newHash, err := hashPassword(next)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.repo.SetPassword(ctx, user.ID, newHash, false); err != nil {
+		return 0, err
+	}
+	ended, err := s.repo.RevokeSessions(ctx, user.ID, cred.ID)
+	if err != nil {
+		log.Printf("auth: end other sessions of %s: %v", user.ID, err)
+	}
+	s.mu.Lock()
+	delete(s.failures, email)
+	s.mu.Unlock()
+	s.recordOn(ctx, user.ID, domain.AuditActionChangePassword, "user", user.ID, domain.AuditSuccess,
+		fmt.Sprintf("password changed; %d other session(s) ended", ended))
+	return ended, nil
+}
+
+// tempPasswordAlphabet leaves out characters easily misread for each other
+// (0/O, 1/l/I), since a temporary password is read out or typed by hand.
+const tempPasswordAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+
+func temporaryPassword() (string, error) {
+	// Bytes at or above the largest multiple of the alphabet's size are
+	// dropped, so every character is equally likely.
+	limit := 256 - 256%len(tempPasswordAlphabet)
+	var b strings.Builder
+	buf := make([]byte, 32)
+	n := 0
+	for n < 16 {
+		if _, err := rand.Read(buf); err != nil {
+			return "", fmt.Errorf("generate temporary password: %w", err)
+		}
+		for _, v := range buf {
+			if int(v) >= limit || n == 16 {
+				continue
+			}
+			if n > 0 && n%4 == 0 {
+				b.WriteByte('-')
+			}
+			b.WriteByte(tempPasswordAlphabet[int(v)%len(tempPasswordAlphabet)])
+			n++
+		}
+	}
+	return b.String(), nil
+}
+
+// ResetPassword is an administrator giving an account a temporary password,
+// for an owner who forgot theirs (DEC-037). It is returned once. Signed in
+// with it, the account can do nothing but set a new password, so the
+// administrator who saw it can't use it for anything else. Every Portal
+// session of the account ends; API keys are kept. The owner is notified.
+func (s *AuthService) ResetPassword(ctx context.Context, admin domain.User, cred domain.Credential, userID string) (string, domain.User, error) {
+	if err := requireSession(cred); err != nil {
+		return "", domain.User{}, err
+	}
+	if s.isAdmin == nil || !s.isAdmin(admin.Email) {
+		return "", domain.User{}, domain.ErrUnauthorized
+	}
+	target, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return "", domain.User{}, err
+	}
+	if target.ID == admin.ID {
+		return "", domain.User{}, domain.ErrResetOwnPassword
+	}
+	temp, err := temporaryPassword()
+	if err != nil {
+		return "", domain.User{}, err
+	}
+	hash, err := hashPassword(temp)
+	if err != nil {
+		return "", domain.User{}, err
+	}
+	if err := s.repo.SetPassword(ctx, target.ID, hash, true); err != nil {
+		return "", domain.User{}, err
+	}
+	ended, err := s.repo.RevokeSessions(ctx, target.ID, "")
+	if err != nil {
+		log.Printf("auth: end sessions of %s: %v", target.ID, err)
+	}
+	s.mu.Lock()
+	delete(s.failures, normalizeEmail(target.Email))
+	s.mu.Unlock()
+	s.recordOn(ctx, admin.ID, domain.AuditActionResetPassword, "user", target.ID, domain.AuditSuccess,
+		fmt.Sprintf("reset the password of %s; %d session(s) ended; a new one must be set at sign-in", target.Email, ended))
+	if s.notifier != nil {
+		s.notifier.NotifyUser(ctx, target.ID, domain.NotificationAccount, "Your password was reset",
+			fmt.Sprintf("%s reset your Portal password. Sign in with the temporary password they give you, then set a new one. "+
+				"If you didn't ask for this, tell IT.", admin.Email), "user", target.ID)
+	}
+	target.PasswordMustChange = true
+	return temp, target, nil
+}
+
+// ListAccounts is every account, for administrators (DEC-037).
+func (s *AuthService) ListAccounts(ctx context.Context, admin domain.User) ([]domain.AccountSummary, error) {
+	if s.isAdmin == nil || !s.isAdmin(admin.Email) {
+		return nil, domain.ErrUnauthorized
+	}
+	accounts, err := s.repo.ListAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range accounts {
+		accounts[i].IsAdmin = s.isAdmin(accounts[i].Email)
+		accounts[i].IsApprover = s.isApprover != nil && s.isApprover(accounts[i].Email)
+	}
+	return accounts, nil
 }

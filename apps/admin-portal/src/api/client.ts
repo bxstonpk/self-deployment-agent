@@ -5,6 +5,8 @@ import {
   type ApiKey,
   type ApplicationAlerts,
   type AuthSession,
+  type AuthUser,
+  type AccountSummary,
   type BackupOverview,
   type DatabaseBackup,
   type PendingDevice,
@@ -421,6 +423,31 @@ export function login(email: string, password: string): Promise<AuthSession> {
   return request(null, "POST", "/auth/login", { json: { email, password } });
 }
 
+// --- Passwords (DEC-037) ---
+
+// Every other Portal session of the account ends; this one stays.
+export function changePassword(
+  identity: Identity,
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ changed: boolean; other_sessions_ended: number }> {
+  return request(identity, "POST", "/auth/password", {
+    json: { current_password: currentPassword, new_password: newPassword },
+  });
+}
+
+export function listAccounts(identity: Identity): Promise<{ users: AccountSummary[] }> {
+  return request(identity, "GET", "/admin/users");
+}
+
+// The only answer that carries the temporary password: shown once.
+export function resetPassword(
+  identity: Identity,
+  userId: string,
+): Promise<{ user: AuthUser; temporary_password: string }> {
+  return request(identity, "POST", `/admin/users/${encodeURIComponent(userId)}/password-reset`);
+}
+
 export function logout(identity: Identity): Promise<void> {
   return request(identity, "POST", "/auth/logout");
 }
@@ -457,7 +484,7 @@ export function decideDevice(
 // --- The signed-in account (GET /auth/me) ---
 
 export interface MeResponse {
-  user: { id: string; email: string; full_name: string; department_id: string };
+  user: { id: string; email: string; full_name: string; department_id: string; password_must_change?: boolean };
   // Whether this account is a platform administrator (PLATFORM_ADMIN_EMAILS):
   // what decides whether the Portal offers the dashboard. The API checks
   // again on every dashboard request.

@@ -17,6 +17,8 @@ import { Standards } from "./pages/Standards";
 import { Approvals } from "./pages/Approvals";
 import { Handoffs } from "./pages/Handoffs";
 import { Concerns } from "./pages/Concerns";
+import { Account } from "./pages/Account";
+import { Users } from "./pages/Users";
 // Loaded when opened: it carries the markdown renderer and the signing code,
 // which nobody else needs.
 // Lazy: it carries ECharts, which nobody else needs.
@@ -42,7 +44,7 @@ function RequireIdentity({ children }: { children: React.ReactNode }) {
 }
 
 function Layout({ children }: { children: React.ReactNode }) {
-  const { identity, signOut } = useIdentity();
+  const { identity, signIn, signOut } = useIdentity();
   const [unreadCount, setUnreadCount] = useState(0);
   // Whether to offer the administrators' dashboard. Only a hint for the
   // menu: the Platform API refuses the dashboard to anyone else anyway.
@@ -63,6 +65,10 @@ function Layout({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setAdminSession(me.is_admin ? identity.token : null);
         setApproverSession(me.is_approver ? identity.token : null);
+        // Keep the must-change flag in step with the Platform API, which is
+        // what actually enforces it (DEC-037).
+        const must = me.user.password_must_change === true;
+        if (must !== (identity.mustChangePassword === true)) signIn({ ...identity, mustChangePassword: must });
       })
       .catch(() => {
         // No menu entry is the safe answer when we can't tell.
@@ -70,10 +76,10 @@ function Layout({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [identity]);
+  }, [identity, signIn]);
 
   useEffect(() => {
-    if (!identity) return;
+    if (!identity || identity.mustChangePassword) return;
     let cancelled = false;
     const poll = () => {
       listNotifications(identity, true)
@@ -93,7 +99,7 @@ function Layout({ children }: { children: React.ReactNode }) {
   }, [identity]);
 
   useEffect(() => {
-    if (!identity || !isApprover) return;
+    if (!identity || !isApprover || identity.mustChangePassword) return;
     let cancelled = false;
     const poll = () => {
       listPendingApprovals(identity)
@@ -124,6 +130,27 @@ function Layout({ children }: { children: React.ReactNode }) {
           </Link>
         </header>
         <main className="auth-main">{children}</main>
+      </div>
+    );
+  }
+
+  // Signed in with a temporary password: only the form to set a new one,
+  // whatever the address (the Platform API refuses the rest meanwhile).
+  if (identity.mustChangePassword) {
+    return (
+      <div className="auth-shell">
+        <header className="auth-brand">
+          <span className="app-title">
+            <BrandMark />
+            <span>Company Deployment Platform</span>
+          </span>
+          <button className="button-signout" onClick={signOut}>
+            Sign out
+          </button>
+        </header>
+        <main className="auth-main">
+          <Account />
+        </main>
       </div>
     );
   }
@@ -166,6 +193,12 @@ function Layout({ children }: { children: React.ReactNode }) {
             </NavLink>
           )}
           {isAdmin && (
+            <NavLink to="/users" className="nav-link">
+              <NavIcon d={ICONS.users} />
+              <span>Users</span>
+            </NavLink>
+          )}
+          {isAdmin && (
             <NavLink to="/standards" className="nav-link">
               <NavIcon d={ICONS.standards} />
               <span>Standards</span>
@@ -197,6 +230,10 @@ function Layout({ children }: { children: React.ReactNode }) {
           <NavLink to="/access-keys" className="nav-link">
             <NavIcon d={ICONS.accessKeys} />
             <span>Access keys</span>
+          </NavLink>
+          <NavLink to="/account" className="nav-link">
+            <NavIcon d={ICONS.account} />
+            <span>Your account</span>
           </NavLink>
         </nav>
         <div className="sidebar-user">
@@ -238,6 +275,8 @@ const ICONS = {
   accessKeys: "M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM12 11v10M12 17h3M12 20h2",
   handoff: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
   concerns: "M4 22V4M4 4h13l-2 4 2 4H4",
+  users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  account: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
 };
 
 function NavIcon({ d }: { d: string }) {
@@ -303,6 +342,22 @@ function App() {
               <Suspense fallback={<p className="hint">Loading…</p>}>
                 <Analytics />
               </Suspense>
+            </RequireIdentity>
+          }
+        />
+        <Route
+          path="/account"
+          element={
+            <RequireIdentity>
+              <Account />
+            </RequireIdentity>
+          }
+        />
+        <Route
+          path="/users"
+          element={
+            <RequireIdentity>
+              <Users />
             </RequireIdentity>
           }
         />

@@ -15,6 +15,11 @@
 //	GET    /auth/device/{userCode}         what am I about to approve?
 //	POST   /auth/device/{userCode}/approve
 //	POST   /auth/device/{userCode}/deny
+//	POST   /auth/password                  change my password (DEC-037)
+//
+//	platform administrators, session only (DEC-037):
+//	GET    /admin/users                    every account
+//	POST   /admin/users/{id}/password-reset  a temporary password, shown once
 package httpapi
 
 import (
@@ -52,10 +57,14 @@ type authUserResponse struct {
 	Email        string `json:"email"`
 	FullName     string `json:"full_name"`
 	DepartmentID string `json:"department_id"`
+	// PasswordMustChange: signed in with a temporary password an
+	// administrator made; nothing works until a new one is set (DEC-037).
+	PasswordMustChange bool `json:"password_must_change"`
 }
 
 func toAuthUser(u domain.User) authUserResponse {
-	return authUserResponse{ID: u.ID, Email: u.Email, FullName: u.FullName, DepartmentID: u.DepartmentID}
+	return authUserResponse{ID: u.ID, Email: u.Email, FullName: u.FullName, DepartmentID: u.DepartmentID,
+		PasswordMustChange: u.PasswordMustChange}
 }
 
 type credentialResponse struct {
@@ -127,6 +136,16 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "expired_token", err.Error())
 	case errors.Is(err, domain.ErrInvalidToken):
 		writeUnauthorized(w, err)
+	case errors.Is(err, domain.ErrWrongCurrentPassword):
+		writeError(w, http.StatusBadRequest, "wrong_current_password", err.Error())
+	case errors.Is(err, domain.ErrSamePassword):
+		writeError(w, http.StatusBadRequest, "same_password", err.Error())
+	case errors.Is(err, domain.ErrResetOwnPassword):
+		writeError(w, http.StatusBadRequest, "reset_own_password", err.Error())
+	case errors.Is(err, domain.ErrUnauthorized):
+		writeError(w, http.StatusForbidden, "forbidden", "only platform administrators can do this")
+	case errors.Is(err, domain.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such account")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "authentication failed unexpectedly")
 	}
@@ -358,4 +377,55 @@ func (h *AuthHandler) ApproveDevice(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) DenyDevice(w http.ResponseWriter, r *http.Request) {
 	h.decideDevice(false)(w, r)
+}
+
+// ChangePassword: POST /auth/password {current_password, new_password}.
+func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	user, cred, ok := caller(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !decodeAuthBody(w, r, &body) {
+		return
+	}
+	ended, err := h.svc.ChangePassword(r.Context(), user, cred, body.CurrentPassword, body.NewPassword)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"changed": true, "other_sessions_ended": ended})
+}
+
+// ListAccounts: GET /admin/users.
+func (h *AuthHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := caller(w, r)
+	if !ok {
+		return
+	}
+	accounts, err := h.svc.ListAccounts(r.Context(), user)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": accounts})
+}
+
+// ResetPassword: POST /admin/users/{id}/password-reset. The temporary
+// password is in this answer only; it is never stored or shown again.
+func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	user, cred, ok := caller(w, r)
+	if !ok {
+		return
+	}
+	temp, target, err := h.svc.ResetPassword(r.Context(), user, cred, chi.URLParam(r, "id"))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"user": toAuthUser(target), "temporary_password": temp})
 }

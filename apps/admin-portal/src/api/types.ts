@@ -407,6 +407,25 @@ export interface AuthUser {
   email: string;
   full_name: string;
   department_id: string;
+  // Signed in with a temporary password an administrator made (DEC-037):
+  // nothing works until a new one is set.
+  password_must_change?: boolean;
+}
+
+// One account as administrators see it (GET /admin/users, DEC-037).
+export interface AccountSummary {
+  id: string;
+  email: string;
+  full_name: string;
+  department: string;
+  status: string;
+  has_password: boolean;
+  password_must_change: boolean;
+  password_set_at?: string;
+  created_at: string;
+  last_login_at?: string;
+  is_admin: boolean;
+  is_approver: boolean;
 }
 
 export interface AuthSession {

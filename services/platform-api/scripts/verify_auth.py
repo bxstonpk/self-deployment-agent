@@ -182,7 +182,7 @@ def main() -> int:
         _check(action in actions, f"Alice's audit log records {action}")
 
     dump = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "pg_dump", "-U", "postgres", "-d", "platform"],
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     if _check(dump.returncode == 0 and len(dump.stdout) > 10_000, f"took a full pg_dump ({len(dump.stdout)} bytes)"):
         for label, secret in [("the API key", key), ("the session token", session), ("the password", PASSWORD),
                               ("the device code", start["device_code"])]:
