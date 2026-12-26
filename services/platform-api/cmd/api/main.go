@@ -187,6 +187,7 @@ func main() {
 		policy.APIKeyMaxTTL = cfg.APIKeyMaxTTL
 		authService := service.NewAuthService(postgres.NewAuthRepo(pool), userRepo, departmentRepo, auditService, policy)
 		authenticator = httpapi.NewTokenAuthenticator(authService)
+		authService.SetAccountAdmin(admins.IsAdmin, isApprover, notificationService)
 		authHandler = httpapi.NewAuthHandler(authService, cfg.PortalURL, admins.IsAdmin, isApprover)
 		log.Printf("auth: token mode — sessions %s, API keys %s (max %s), devices approved at %s/device",
 			cfg.SessionTTL, cfg.APIKeyTTL, cfg.APIKeyMaxTTL, cfg.PortalURL)

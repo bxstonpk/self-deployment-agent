@@ -79,6 +79,10 @@ type User struct {
 	DepartmentID string
 	Status       string
 	CreatedAt    time.Time
+	// PasswordMustChange: an administrator reset the password (DEC-037);
+	// a session can only set a new one until its owner does. Read only
+	// where the auth repository loads users.
+	PasswordMustChange bool
 }
 
 type Application struct {

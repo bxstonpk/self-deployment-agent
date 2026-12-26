@@ -13,6 +13,9 @@ export interface Identity {
   name?: string;
   token: string;
   expiresAt?: string;
+  // Signed in with a temporary password an administrator made (DEC-037):
+  // the Portal shows only the form to set a new one.
+  mustChangePassword?: boolean;
 }
 
 const STORAGE_KEY = "admin-portal.identity";

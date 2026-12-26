@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"platform-api/internal/domain"
 )
@@ -42,6 +43,10 @@ func RequireAuth(authenticator Authenticator) func(http.Handler) http.Handler {
 					writeUnauthorized(w, err)
 					return
 				}
+				if mustChangePasswordFirst(user, cred, r) {
+					writeError(w, http.StatusForbidden, "password_change_required", domain.ErrPasswordMustChange.Error())
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(withCredential(withUser(r.Context(), user), cred)))
 				return
 			}
@@ -60,4 +65,20 @@ func RequireAuth(authenticator Authenticator) func(http.Handler) http.Handler {
 func writeUnauthorized(w http.ResponseWriter, err error) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="company-platform"`)
 	writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+}
+
+// mustChangePasswordFirst: a session signed in with a temporary password an
+// administrator made can only see who it is, sign out, and set a new
+// password (DEC-037). The administrator who saw the temporary password
+// can't use it for anything else. A machine's API key is not a session and
+// isn't held back: it was approved before the reset.
+func mustChangePasswordFirst(user domain.User, cred domain.Credential, r *http.Request) bool {
+	if !user.PasswordMustChange || cred.Kind != domain.CredentialSession {
+		return false
+	}
+	switch strings.TrimSuffix(r.URL.Path, "/") {
+	case "/auth/me", "/auth/logout", "/auth/password":
+		return false
+	}
+	return true
 }

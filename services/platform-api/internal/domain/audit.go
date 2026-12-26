@@ -63,6 +63,8 @@ const (
 	AuditActionIssueAPIKey      AuditAction = "auth.issue_api_key"
 	AuditActionRevokeCredential AuditAction = "auth.revoke_credential"
 	AuditActionDecideDevice     AuditAction = "auth.decide_device"
+	AuditActionChangePassword   AuditAction = "auth.change_password"
+	AuditActionResetPassword    AuditAction = "auth.reset_password"
 	// Database backups (FR-064, DEC-025). Scheduled backups have no actor
 	// and aren't audited; an owner's own backup and every restore are.
 	AuditActionBackupDatabase  AuditAction = "database.backup"

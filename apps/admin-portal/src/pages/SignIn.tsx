@@ -21,8 +21,17 @@ export function SignIn() {
     setError(null);
     try {
       const session = await login(email.trim(), password);
-      signIn({ email: session.user.email, name: session.user.full_name, token: session.token, expiresAt: session.expires_at });
-      navigate(next, { replace: true });
+      const mustChange = session.user.password_must_change === true;
+      signIn({
+        email: session.user.email,
+        name: session.user.full_name,
+        token: session.token,
+        expiresAt: session.expires_at,
+        ...(mustChange ? { mustChangePassword: true } : {}),
+      });
+      // A temporary password from an administrator (DEC-037): set a new
+      // one first; the Platform API refuses everything else until then.
+      navigate(mustChange ? "/account" : next, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : String(err));
     } finally {

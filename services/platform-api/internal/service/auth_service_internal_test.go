@@ -210,6 +210,42 @@ func (f *fakeAuthRepo) SetDeviceCredential(ctx context.Context, id, credentialID
 	return nil
 }
 
+func (f *fakeAuthRepo) SetPassword(ctx context.Context, userID, passwordHash string, mustChange bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[userID]
+	if u == nil {
+		return domain.ErrNotFound
+	}
+	u.hash, u.user.PasswordMustChange = passwordHash, mustChange
+	return nil
+}
+
+func (f *fakeAuthRepo) RevokeSessions(ctx context.Context, userID, keep string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, c := range f.creds {
+		if c.cred.UserID == userID && c.cred.Kind == domain.CredentialSession && c.cred.RevokedAt == nil && c.cred.ID != keep {
+			t := f.now()
+			c.cred.RevokedAt = &t
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeAuthRepo) ListAccounts(ctx context.Context) ([]domain.AccountSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []domain.AccountSummary{}
+	for _, u := range f.users {
+		out = append(out, domain.AccountSummary{ID: u.user.ID, Email: u.user.Email, HasPassword: u.hash != "",
+			PasswordMustChange: u.user.PasswordMustChange})
+	}
+	return out, nil
+}
+
 type fakeAuthDepartments struct{}
 
 func (fakeAuthDepartments) GetOrCreateByName(ctx context.Context, name string) (domain.Department, error) {

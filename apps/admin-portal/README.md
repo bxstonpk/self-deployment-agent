@@ -991,3 +991,41 @@ production gate and the MCP's `get_admin_concerns` are described in
 
 **Not verified:** Raise… from Analytics was not driven in a browser. It
 needs real failing requests in the window; the unit test covers it.
+
+### Passwords (DEC-037), verified for real
+
+Changing one's own password, and an administrator's reset. The API is
+described in `services/platform-api/README.md` (**Passwords**).
+
+- **Your account** (`/account`, everyone, at the bottom of the menu): the
+  current password, the new one twice. The Portal checks that they match
+  and that the length is 10 to 72 before calling the API. Afterwards it
+  says how many other sign-ins were signed out.
+- **Users** (`/users`, administrators only, in the menu):
+  - **The list:** every account, with name, department, administrator and
+    approver badges, status, password state (set, temporary, never set) and
+    last sign-in.
+  - **Reset password…** is on every row but your own. After a
+    confirmation, the temporary password is shown once in a banner, to be
+    given to the employee by hand. **Done** hides it.
+- **Signed in with a temporary password:** sign-in goes to `/account`, and
+  the Portal shows only the form to set a new one, with **Sign out**,
+  whatever the address. The flag comes from the sign-in answer and is kept
+  in step with `/auth/me`. After the new password the employee lands on
+  **Applications** with the full menu.
+- `account` and `users` are reserved application names and gateway paths.
+
+**Verified in a browser** (Playwright against the gateway's build,
+2026-12-26):
+- an administrator reset an employee on **Users**, the temporary password
+  appeared and the row turned **temporary**;
+- the employee signed in with it, saw only **Set a new password** with no
+  menu, even on `/applications`, and set a new one;
+- then **Applications** with the menu, with no **Users** entry for an
+  employee;
+- a voluntary change on **Your account** worked.
+
+Vitest covers the same in `src/pages/Password.test.tsx`.
+
+**Not verified:** the notification's appearance on the employee's
+**Notifications** page; the API check confirmed it was created.

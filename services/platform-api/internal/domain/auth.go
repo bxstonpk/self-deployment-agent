@@ -96,8 +96,34 @@ var (
 	ErrSessionRequired    = errors.New("this action needs a signed-in session, not an API key")
 	ErrCredentialNotFound = errors.New("no such credential")
 
+	// Changing and resetting passwords (DEC-037).
+	ErrWrongCurrentPassword = errors.New("the current password is not correct")
+	ErrSamePassword         = errors.New("the new password must be different from the current one")
+	ErrResetOwnPassword     = errors.New("change your own password instead of resetting it")
+	ErrPasswordMustChange   = errors.New("an administrator reset this account's password: set a new one first")
+
 	ErrAuthorizationPending = errors.New("the employee has not approved this device yet")
 	ErrDeviceDenied         = errors.New("the employee denied this device")
 	ErrDeviceExpired        = errors.New("this device code is unknown, expired or already used")
 	ErrUserCodeNotFound     = errors.New("no pending device with this code")
 )
+
+// AccountSummary is one account as administrators see it (DEC-037).
+type AccountSummary struct {
+	ID                 string     `json:"id"`
+	Email              string     `json:"email"`
+	FullName           string     `json:"full_name"`
+	Department         string     `json:"department"`
+	Status             string     `json:"status"`
+	HasPassword        bool       `json:"has_password"`
+	PasswordMustChange bool       `json:"password_must_change"`
+	PasswordSetAt      *time.Time `json:"password_set_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
+	IsAdmin            bool       `json:"is_admin"`
+	IsApprover         bool       `json:"is_approver"`
+}
+
+// NotificationAccount tells an account's owner that an administrator reset
+// its password.
+const NotificationAccount NotificationCategory = "account"

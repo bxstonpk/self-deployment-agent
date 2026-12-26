@@ -3644,6 +3644,10 @@ POST /auth/logout                           -> revoke the credential used
 # session only — never an API key:
 GET/POST /auth/api-keys, DELETE /auth/api-keys/{id}
 GET /auth/device/{userCode}, POST /auth/device/{userCode}/approve|deny
+POST /auth/password   {current_password, new_password}  -> {changed, other_sessions_ended}
+# administrators (PLATFORM_ADMIN_EMAILS), session only:
+GET  /admin/users                           -> {users: [...]}
+POST /admin/users/{id}/password-reset       -> {user, temporary_password}
 ```
 
 **The device flow.**
@@ -3684,6 +3688,47 @@ keys, and deciding devices are recorded as `auth.*` actions against the
 employee they concern (`resource_type = credential`). They appear in that
 employee's own audit view.
 
+### Passwords: changing one, and an administrator's reset (DEC-037)
+
+**Changing one's own** (`POST /auth/password`, the Portal's **Your
+account** page):
+- It takes a Portal session and the current password. An API key gets
+  `403 session_required`.
+- A wrong current password is `400 wrong_current_password`. It counts
+  toward the same lockout as sign-in and is audited as a failure.
+- The new password follows the registration rule (10 to 72 characters,
+  `400 weak_password`) and must differ (`400 same_password`).
+- The employee's other Portal sessions end. The session used and every API
+  key keep working, so Claude Code machines aren't signed out.
+- Audited as `auth.change_password` (resource type `user`).
+
+**An administrator's reset** (`POST /admin/users/{id}/password-reset`, the
+Portal's **Users** page):
+- Administrators only (`PLATFORM_ADMIN_EMAILS`), from a Portal session. An
+  employee, or an administrator's API key, gets 403. Their own account is
+  `400 reset_own_password`; an unknown one 404.
+- The platform makes a 16-character temporary password (`ABCD-EFGH-…`,
+  without 0/O/1/l/I) and returns it in that answer only, with
+  `Cache-Control: no-store`. Only its bcrypt is stored.
+- The account is marked `password_must_change` (migration `0036`). All its
+  Portal sessions end and its lockout is cleared. Its API keys keep
+  working.
+- Audited as `auth.reset_password` against the account (resource type
+  `user`), and the employee gets a notification (category `account`).
+
+**Until the temporary password is changed,** `RequireAuth` refuses a
+session of that account everything with `403 password_change_required`,
+except `/auth/me`, `/auth/logout` and `/auth/password`. `/auth/me` and the
+sign-in answer carry `password_must_change`, and the Portal shows only
+the form. API keys aren't held back.
+
+**`GET /admin/users`** lists every account for administrators: email,
+name, department, status, whether a password is set, `password_must_change`,
+when it was set, created, last sign-in, and `is_admin` / `is_approver`.
+
+`account` and `users` are reserved application names and Portal paths in
+the gateway.
+
 **Authorization is unchanged** (DEC-002): there is still no role beyond
 application ownership. Authentication only makes the "who" real.
 
@@ -3699,9 +3744,16 @@ in for real (`scripts/platform_auth.py`).
 
 ### Known gaps
 
-- **No password reset and no MFA.** An employee who forgets their
-  password needs IT to clear `users.password_hash`, after which
-  registering with the enrollment code sets a new one.
+- **No MFA, and no self-service reset.** An employee who forgets their
+  password asks an administrator for a reset (DEC-037). There is no email
+  reset link: the platform has no email service.
+- **The temporary password travels by hand.** The administrator reads it
+  off the Portal and gives it to the employee. It doesn't expire on its
+  own; it stops working once the employee sets a new one or there is
+  another reset.
+- **Someone with an employee's API key can still act as them** after a
+  password change or reset, by design (DEC-037). Revoke the key on
+  **Access keys** if a machine is lost.
 - **The enrollment code is shared.** Anyone who has it and an
   unregistered email (in an allowed domain, if set) can create an account.
   Rotate it by changing `PLATFORM_ENROLLMENT_CODE` and restarting;
@@ -3732,6 +3784,33 @@ It checks the following, over real HTTP against the live stack:
 - every event is in the audit log;
 - a full `pg_dump` contains none of the key, session, password or device
   code.
+
+```bash
+python services/platform-api/scripts/verify_passwords.py   # DEC-037
+```
+
+It restarts platform-api with a fresh administrator in
+`PLATFORM_ADMIN_EMAILS` (and back afterwards) and checks over real HTTP
+(41 checks, all passed on 2026-12-26):
+- changing a password: the wrong current one, the same one, a short one
+  and an API key are refused. It ends the other sessions (2 of 2), keeps the
+  session used and the API key, and the old password stops signing in;
+- an employee can't list or reset, an administrator's API key can't
+  reset, their own account and an unknown one are refused;
+- the reset: the temporary password's shape. Every session ends, the API
+  key keeps working, the employee is notified, and there is one audit
+  entry, without the password;
+- signed in with it: `/auth/me` works, `/applications` and
+  `/auth/api-keys` are `403 password_change_required`, and after the new
+  password the same session works and the temporary one is refused;
+- neither the temporary nor the new password is in a full `pg_dump` or in
+  platform-api's logs;
+- the gateway serves the Portal at `/account` and `/users`.
+
+**Found by it:** `UserByEmail` didn't scan the new column, so every
+sign-in and every second registration answered 500. The unit tests use
+fakes and couldn't see it. `verify_auth.py` also passes again after the
+change; its `pg_dump` step now decodes UTF-8 (it crashed on Windows).
 
 ## Running locally
 
