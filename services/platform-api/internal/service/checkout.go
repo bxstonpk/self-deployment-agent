@@ -36,9 +36,10 @@ type CheckoutResult struct {
 // SetAudit records each checkout in the application's audit trail.
 func (s *SourceHistoryService) SetAudit(audit AuditRecorder) { s.audit = audit }
 
-// coworkerRole is the caller's role on the application or its dev copy.
+// coworkerRole is the caller's role on the application (members[0], never
+// the dev copy alone: see coworkersOf).
 func (s *SourceHistoryService) coworkerRole(ctx context.Context, caller domain.User, members []familyMember) (domain.OwnershipRole, error) {
-	for _, m := range members {
+	for _, m := range members[:1] {
 		owners, err := s.owners.ListForApplication(ctx, m.app.ID)
 		if err != nil {
 			return "", err

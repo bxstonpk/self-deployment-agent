@@ -37,6 +37,7 @@ from .tools import (
     audit_log,
     auth,
     checkout,
+    coworking,
     concerns,
     deployment,
     discovery,
@@ -245,12 +246,76 @@ def build_server(client: PlatformClient, idempotency: IdempotencyStore) -> MCPSe
         started (they must be its owner, co-owner or contributor; the
         platform refuses anyone else). Unpacks the newest successful build's
         source (or build_id's) into project_path, a new or empty absolute
-        folder; nothing is overwritten. Then read REVIEW.md, work there, and
-        deploy_application to dev as usual."""
+        folder; nothing is overwritten. The folder records which version it
+        is (.company-deploy/). Then read REVIEW.md, get_requests, work there,
+        and deploy_application to dev as usual. For a folder that already
+        exists, use sync_application instead."""
         params = {"application_id": application_id, "project_path": project_path, "build_id": build_id}
         return await run(
             audit("checkout_application", params, application_id),
             checkout.checkout_application(client, application_id, project_path, build_id),
+        )
+
+    @mcp.tool()
+    async def sync_application(
+        project_path: str, application_id: str | None = None, conflicts_resolved: bool = False,
+    ) -> dict[str, Any]:
+        """Bring a co-worker's newer version into a folder the employee
+        already works in, like a git pull. Call it before starting work on
+        an application others also work on, and whenever deploy_application
+        answers CONFLICT (a co-worker deployed a newer version; the platform
+        refuses to replace their work). Three-way merge per file: their
+        changes are taken, the employee's kept, both merged when they touch
+        different lines; files changed in the same lines are listed as
+        conflicts with the co-worker's version under
+        .company-deploy/conflicts/ for you to merge. Then call it again with
+        conflicts_resolved=true; deploys are refused until then."""
+        params = {"project_path": project_path, "application_id": application_id, "conflicts_resolved": conflicts_resolved}
+        return await run(
+            audit("sync_application", params, application_id),
+            coworking.sync_application(client, project_path, application_id, conflicts_resolved),
+        )
+
+    @mcp.tool()
+    async def get_requests(application_id: str | None = None, include_finished: bool = False) -> dict[str, Any]:
+        """Requests between the people who work on an application ("this
+        page doesn't look right"). With no application_id: what waits for
+        this employee across every application they work on; call it once
+        at the start of a working session and tell them. With one: that
+        application's open requests (include_finished for all)."""
+        params = {"application_id": application_id, "include_finished": include_finished}
+        return await run(
+            audit("get_requests", params, application_id),
+            coworking.get_requests(client, application_id, include_finished),
+        )
+
+    @mcp.tool()
+    async def raise_request(
+        application_id: str, title: str, detail: str = "", page: str = "", assignee_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Ask the others who work on an application for a change, when the
+        employee wants someone else to do it ("tell Somchai the dashboard
+        looks off"). title: one line; detail: what is wrong and what they
+        want; page: the page or address it is about; assignee_email: one
+        co-worker, or none for anyone. They are notified and their AI sees
+        it with get_requests."""
+        params = {"application_id": application_id, "title": title, "page": page, "assignee_email": assignee_email}
+        return await run(
+            audit("raise_request", params, application_id),
+            coworking.raise_request(client, application_id, title, detail, page, assignee_email),
+        )
+
+    @mcp.tool()
+    async def update_request(application_id: str, request_id: str, status: str, note: str | None = None) -> dict[str, Any]:
+        """Move a request: "in_progress" when you start on it, "done" once
+        the change is deployed (note: what changed and where to see it),
+        "dismissed" when it won't be done (note: why, agreed with the
+        employee), "open" to reopen one that isn't right. Whoever raised it
+        is told."""
+        params = {"application_id": application_id, "request_id": request_id, "status": status}
+        return await run(
+            audit("update_request", params, application_id),
+            coworking.update_request(client, application_id, request_id, status, note),
         )
 
     @mcp.tool()

@@ -135,7 +135,10 @@ async def _checkout(creds: Path, args: dict) -> dict:
 
 
 def _tree(root: Path) -> dict[str, str]:
-    return {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob("*") if p.is_file()}
+    """The checked-out source: not the folder's own record (.company-deploy/,
+    DEC-040) nor the deployment.yaml written from the platform's copy."""
+    return {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob("*")
+            if p.is_file() and ".company-deploy" not in p.parts and p.name != "deployment.yaml"}
 
 
 def _code(result: dict) -> str:
@@ -197,6 +200,11 @@ async def main() -> int:
                f"newest build is the dev copy's; role contributor ({data.get('from_dev_copy')}, {data.get('your_role')})")
         _check(first.exists() and _tree(first) == _files("v2"), f"the files are exactly v2's ({sorted(_tree(first)) if first.exists() else []})")
         _check(data.get("has_review_document") is True, "REVIEW.md is found")
+        state = json.loads((first / ".company-deploy" / "project.json").read_text())
+        _check(state.get("application_id") == app_id and state.get("base_build_id") == data.get("build_id"),
+               "the folder records which application and build it is")
+        _check((first / "deployment.yaml").is_file() and name in (first / "deployment.yaml").read_text(),
+               "deployment.yaml is written from the platform's copy")
         again = await _checkout(mate_creds, {"application_id": app_id, "project_path": str(first)})
         _check(again.get("status") == "error", f"a folder that isn't empty is refused ({_code(again)})")
         older = tmp / "mate" / f"{name}-v1"

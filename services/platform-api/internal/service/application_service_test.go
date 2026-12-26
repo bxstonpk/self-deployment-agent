@@ -603,6 +603,32 @@ func TestRevokeCoOwner_ByPrimaryOwner_Succeeds(t *testing.T) {
 	}
 }
 
+// A co-worker joins the dev copy when they deploy to it (DEC-040); taking
+// their access to the application takes the copy's too.
+func TestRevokeCoOwner_AlsoRevokesTheDevCopy(t *testing.T) {
+	svc, _, owners, users := newService()
+	app := registerApp(t, svc, "primary-1")
+	users.byEmail["bob@example.com"] = domain.User{ID: "bob-1", Status: "active"}
+	if _, err := svc.GrantCoOwner(context.Background(), app.ID, "primary-1", "bob@example.com", domain.OwnerRoleTechnical); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	_, _ = owners.AddOwner(context.Background(), "copy-1", "bob-1", domain.OwnerRoleTechnical, "bob-1")
+	svc.SetDevCopyOf(func(ctx context.Context, id string) (string, error) {
+		if id == app.ID {
+			return "copy-1", nil
+		}
+		return "", domain.ErrNotFound
+	})
+	if err := svc.RevokeCoOwner(context.Background(), app.ID, "primary-1", "bob-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range owners.owners["copy-1"] {
+		if o.UserID == "bob-1" && o.Status != "revoked" {
+			t.Errorf("bob still owns the dev copy: %+v", o)
+		}
+	}
+}
+
 func TestRevokeCoOwner_CannotRevokeThePrimaryOwner(t *testing.T) {
 	svc, _, owners, _ := newService()
 	app := registerApp(t, svc, "primary-1")

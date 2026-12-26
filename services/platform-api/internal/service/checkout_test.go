@@ -25,7 +25,8 @@ func TestCheckoutIsForCoworkersOnly(t *testing.T) {
 		}
 		res.Archive.Close()
 	}
-	for _, who := range []domain.User{f.admin, f.approver, f.stranger, {ID: "u-gone", Email: "gone@sti-th.com"}} {
+	for _, who := range []domain.User{f.admin, f.approver, f.stranger, {ID: "u-gone", Email: "gone@sti-th.com"},
+		{ID: "u-copyonly", Email: "copyonly@sti-th.com"}} {
 		if _, err := f.svc.Checkout(ctx, who, f.parentID, ""); !errors.Is(err, service.ErrNotACoworker) {
 			t.Errorf("%s: want ErrNotACoworker, got %v", who.Email, err)
 		}

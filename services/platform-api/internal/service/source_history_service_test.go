@@ -66,6 +66,7 @@ type sourceFixture struct {
 	parentID, copyID, otherID     string
 	prodBuild, devBuild, oldBuild string
 	otherBuild                    string
+	builds                        *fakeSourceBuilds
 }
 
 // leave (production) and leave-dev (its live dev copy), plus an unrelated
@@ -87,9 +88,15 @@ func newSourceFixture(t *testing.T) sourceFixture {
 	apps.byID[f.copyID] = domain.Application{ID: f.copyID, Name: "leave-dev"}
 	apps.byID[f.otherID] = domain.Application{ID: f.otherID, Name: "other"}
 	owners := newFakeOwnerRepo()
-	owners.owners[f.parentID] = []domain.ApplicationOwner{{ApplicationID: f.parentID, UserID: f.owner.ID, Status: "active"},
+	// copyOwner made the dev copy and is a contributor on leave (a copy's
+	// owners come from its application's); u-copyonly is on the copy alone
+	// (left over after being revoked from leave), which counts for reading
+	// the history but not as a co-worker (DEC-040).
+	owners.owners[f.parentID] = []domain.ApplicationOwner{{ApplicationID: f.parentID, UserID: f.owner.ID, Status: "active", OwnershipRole: domain.OwnerRolePrimary},
+		{ApplicationID: f.parentID, UserID: f.copyOwner.ID, Status: "active", OwnershipRole: domain.OwnerRoleTechnical},
 		{ApplicationID: f.parentID, UserID: "u-gone", Status: "revoked"}}
-	owners.owners[f.copyID] = []domain.ApplicationOwner{{ApplicationID: f.copyID, UserID: f.copyOwner.ID, Status: "active"}}
+	owners.owners[f.copyID] = []domain.ApplicationOwner{{ApplicationID: f.copyID, UserID: f.copyOwner.ID, Status: "active"},
+		{ApplicationID: f.copyID, UserID: "u-copyonly", Status: "active"}}
 	copies := &fakeDevCopyRepo{byApp: map[string]domain.DevCopy{
 		f.copyID: {ApplicationID: f.copyID, ParentID: f.parentID},
 	}, names: map[string]string{f.copyID: "leave-dev", f.parentID: "leave"}}
@@ -110,7 +117,8 @@ func newSourceFixture(t *testing.T) sourceFixture {
 			t.Fatal(err)
 		}
 	}
-	users := fakeSourceUsers{f.owner.ID: f.owner}
+	f.builds = builds
+	users := fakeSourceUsers{f.owner.ID: f.owner, f.copyOwner.ID: f.copyOwner}
 	f.svc = service.NewSourceHistoryService(apps, owners, builds, deployments, store, copies, users, fakeSourceAdmins{},
 		func(email string) bool { return email == "approver@sti-th.com" })
 	return f

@@ -38,6 +38,8 @@ EXCLUDED_DIRS = {
     "node_modules", ".git", ".hg", ".svn", "build", "dist", ".next", ".nuxt",
     "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     ".tox", "coverage", ".cache", ".idea", ".vscode",
+    # This machine's record of the project (project_state.py).
+    ".company-deploy",
 }
 SECRET_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*.keystore")
 SECRET_ALLOWED = (".env.example", ".env.sample", ".env.template")

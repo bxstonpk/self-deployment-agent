@@ -95,6 +95,14 @@ type ApplicationService struct {
 	transferWindow time.Duration
 	audit          AuditRecorder
 	now            func() time.Time
+	// devCopyOf is the application's live dev copy ("" for none): a
+	// revoked co-worker loses the copy too (DEC-040).
+	devCopyOf func(ctx context.Context, applicationID string) (string, error)
+}
+
+// SetDevCopyOf lets a revocation reach the application's dev copy.
+func (s *ApplicationService) SetDevCopyOf(f func(ctx context.Context, applicationID string) (string, error)) {
+	s.devCopyOf = f
 }
 
 func NewApplicationService(
@@ -327,6 +335,15 @@ func (s *ApplicationService) RevokeCoOwner(ctx context.Context, applicationID, r
 	}
 	if revoked == 0 {
 		return domain.ErrCoOwnerGrantNotFound
+	}
+	// Granted on the copy when they deployed to it (DEC-040): taken away
+	// with the application's.
+	if s.devCopyOf != nil {
+		if copyID, err := s.devCopyOf(ctx, applicationID); err == nil && copyID != "" {
+			if _, err := s.owners.Revoke(ctx, copyID, targetUserID); err != nil {
+				return fmt.Errorf("revoked on the application, but not on its dev copy: %w", err)
+			}
+		}
 	}
 	return nil
 }

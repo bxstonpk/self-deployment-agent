@@ -13,6 +13,10 @@ from mcp_server.envelope import ErrorCode, ToolError
 
 class FakePlatformClient:
     def __init__(self) -> None:
+        # Working together (DEC-040): the base each upload named, and an
+        # error to answer uploads with (a co-worker's newer version).
+        self.upload_bases: list[str | None] = []
+        self.upload_error: Exception | None = None
         self.departments: list[dict[str, Any]] = [
             {"id": "dept-eng", "name": "Engineering", "cost_center_code": "ENG-01", "status": "active"},
         ]
@@ -195,8 +199,11 @@ class FakePlatformClient:
         self._record("check_standards", application_id, source_archive)
         return self.next_standards_check
 
-    async def deploy_dev(self, application_id: str, source_archive: bytes) -> dict[str, Any]:
+    async def deploy_dev(self, application_id: str, source_archive: bytes, base_build_id: str | None = None) -> dict[str, Any]:
         self._record("deploy_dev", application_id, source_archive)
+        self.upload_bases.append(base_build_id)
+        if self.upload_error is not None:
+            raise self.upload_error
         self.dev_copy = dict(self.next_dev["dev_copy"])
         return dict(self.next_dev)
 
@@ -252,8 +259,11 @@ class FakePlatformClient:
         self._record("get_alerts", application_id)
         return {"active": list(self.active_alerts.get(application_id, [])), "recent": []}
 
-    async def trigger_build(self, application_id: str, source_archive: bytes) -> dict[str, Any]:
+    async def trigger_build(self, application_id: str, source_archive: bytes, base_build_id: str | None = None) -> dict[str, Any]:
         self._record("trigger_build", application_id, source_archive)
+        self.upload_bases.append(base_build_id)
+        if self.upload_error is not None:
+            raise self.upload_error
         return dict(self.next_build_result)
 
     async def save_deployment_yaml(self, application_id: str, deployment_yaml: str) -> dict[str, Any]:
