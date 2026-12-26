@@ -54,6 +54,7 @@ import { BackupsSection } from "../components/BackupsSection";
 import { DevCopyCard } from "../components/DevCopyCard";
 import { ConcernsCard } from "../components/ConcernsCard";
 import { SourceHistoryCard } from "../components/SourceHistoryCard";
+import { RequestsCard } from "../components/RequestsCard";
 import { AlertsBanner } from "../components/AlertsBanner";
 
 // Mirrors lifecycle_service.go's requireNothingLive: deployment statuses that
@@ -629,6 +630,8 @@ export function ApplicationDetail() {
       </section>
 
       {id && <DevCopyCard applicationId={id} />}
+
+      {id && <RequestsCard applicationId={id} />}
 
       {id && <SourceHistoryCard applicationId={id} />}
 

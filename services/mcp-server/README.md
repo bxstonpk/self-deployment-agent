@@ -29,7 +29,7 @@ something this server works around by dropping one):
 | `get_deployment_requirements` | 13.3 | `GET /applications/{id}` (optional), `GET /supported-stacks` | `deployment_yaml` shape is hand-encoded, not served as data anywhere — see **Known gaps** |
 | `create_application` | 13.4 | `GET /departments`, `POST /applications`, `PUT .../deployment-yaml` | Resolves a department **name** to the UUID `POST /applications` needs |
 | `validate_application` | 13.5 | `PUT .../deployment-yaml` (optional), `POST .../validate` | A failed validation is `status: success` with `passed: false` findings — not a transport error |
-| `deploy_application` | 13.6 | `POST .../build` (if `project_path` or `source_archive_base64` given), `POST .../deploy` | Builds first when given source — see **How deploy_application closes the build gap** |
+| `deploy_application` | 13.6 | `POST .../build` (if `project_path` or `source_archive_base64` given), `POST .../deploy` | Builds first when given source — see **How deploy_application closes the build gap**. With `project_path`, sends the folder's base build (`X-Base-Build`, DEC-040), records the new build in `.company-deploy/project.json`, refuses a folder with unresolved sync conflicts or of another application, and turns a `409 newer_version` / `coworker_building` into `CONFLICT` telling Claude to `sync_application` |
 | `get_application_status` | 13.7 | `GET /applications/{id}`, `GET .../deployments/latest`, `GET .../secrets` | Includes the application's **secret names**, never values — 13.7's "secret references"; see **Why no MCP tool accepts a secret value** |
 | `get_deployment_status` | 13.8 | `GET /deployments/{id}` | New Platform API endpoint added in this PR — see below |
 | `get_application_logs` | 13.9 | `GET .../logs` | What the application's containers printed, newest first, with the secrets the platform injected already redacted (Module S). `time_range` (`15m`, `1h`, `7d`…) becomes `since`; `next_cursor` pages back. `level` is always `null` — levels aren't parsed — and a `severity` filter is reported in `note` as not applied rather than silently ignored. `NOT_FOUND` for an application the caller doesn't own |
@@ -38,7 +38,7 @@ something this server works around by dropping one):
 | `restart_application` | 13.12 | `POST .../restart` | |
 | `delete_application` | 13.13 | `GET /applications/{id}`, `POST .../archive` (if `running`), `POST .../delete` | Orchestrates two Platform API calls behind one tool — see below |
 
-Plus nine tools **beyond** Section 13's original catalog — Modules W
+Plus thirteen tools **beyond** Section 13's original catalog — Modules W
 (Audit Log), X (Notification), AB (Reporting) and E's ownership
 management all shipped after that catalog was written, so the doc has no
 section number for them:
@@ -53,6 +53,10 @@ section number for them:
 | `list_application_owners` | `GET /applications/{id}/owners` | |
 | `grant_application_access` | `POST /applications/{id}/owners` | `access_level` is `co_owner` or `contributor`; anything else (including `primary`) is rejected before the platform is called |
 | `revoke_application_access` | `DELETE /applications/{id}/owners/{userId}` | |
+| `sync_application` | `GET /applications/{id}/head`, then `/checkout?build=` twice | DEC-040. Brings co-workers' newer version into a folder: three-way merge per file of the service folders (taken / kept / merged when different lines; a conflict otherwise, the other version under `.company-deploy/conflicts/`, and deploys from the folder refused until `conflicts_resolved=true`). Line endings don't count. Verified: `scripts/verify_coworking.py` |
+| `get_requests` | `GET /requests/waiting` or `GET /applications/{id}/requests` | DEC-040. Requests between co-workers; with no application, what waits for this employee |
+| `raise_request` | `POST /applications/{id}/requests` | For one co-worker (`assignee_email`) or anyone |
+| `update_request` | `POST /applications/{id}/requests/{requestId}/status` | `in_progress`, `done` / `dismissed` (a note required), `open` |
 | `checkout_application` | `GET /applications/{id}/checkout` | DEC-039. Only the application's owners, co-owners and contributors (the platform checks; administrators and approvers are refused too). Unpacks the newest successful build (application or dev copy), or `build_id`'s, into a **new, empty** folder: checks the SHA-256 first, refuses absolute paths, `..`, links and special files and anything over 500 MB before writing a byte. Verified: `scripts/verify_checkout.py` |
 
 And six **development governance** tools (DEC-029): the company standard

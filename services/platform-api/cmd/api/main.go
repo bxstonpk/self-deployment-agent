@@ -218,6 +218,13 @@ func main() {
 	// calls go through.
 	governanceRepo := postgres.NewGovernanceRepo(pool)
 	devCopyRepo := postgres.NewDevCopyRepo(pool)
+	applicationService.SetDevCopyOf(func(ctx context.Context, applicationID string) (string, error) {
+		c, err := devCopyRepo.Live(ctx, applicationID)
+		if err != nil {
+			return "", err
+		}
+		return c.ApplicationID, nil
+	})
 	devCopyService := service.NewDevCopyService(applicationRepo, ownerRepo, devCopyRepo, service.DevCopySteps{
 		Register:      applicationService.Register,
 		SaveYAML:      validationService.SaveDeploymentYAML,
@@ -313,6 +320,11 @@ func main() {
 	sourceHistory := service.NewSourceHistoryService(applicationRepo, ownerRepo, buildRepo,
 		deploymentRepo, sources, devCopyRepo, userRepo, admins, isApprover)
 	sourceHistory.SetAudit(auditService)
+	sourceHistory.SetNotifier(notificationService)
+	// Working together (DEC-040): requests between co-workers, and the
+	// stale-version guard around build uploads.
+	requestService := service.NewRequestService(postgres.NewAppRequestRepo(pool), sourceHistory, notificationService, auditService)
+	coworkingHandler := httpapi.NewCoworkingHandler(sourceHistory, requestService)
 	sourceHandler := httpapi.NewSourceHandler(sourceHistory)
 
 	router := httpapi.NewRouter(httpapi.RouterConfig{
@@ -344,6 +356,7 @@ func main() {
 		TestRuns:           httpapi.NewTestRunHandler(testRunService),
 		DevCopies:          httpapi.NewDevCopyHandler(devCopyService, cfg.PublicBaseURL),
 		Sources:            sourceHandler,
+		Coworking:          coworkingHandler,
 		Handoffs:           httpapi.NewHandoffHandler(handoffService),
 		Auth:               authHandler,
 		Access:             accessHandler,

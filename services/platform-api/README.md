@@ -2702,6 +2702,45 @@ Verified on the local stack: `services/mcp-server/scripts/verify_checkout.py` (1
 
 Unit tests: `internal/service/checkout_test.go`. Not verified: the LAN server (not deployed), and a checkout followed by a real deploy from the checked-out folder (the deploy path itself is unchanged).
 
+Since DEC-040: only the application's own owners count (an owner of the dev copy alone doesn't), and the checkout also writes the folder's record and `deployment.yaml` (the MCP's part). `verify_checkout.py` now has 20 checks and passes.
+
+### Working together (DEC-040, 2026-12-26)
+
+Several co-workers on one application, each in their own folder, without losing each other's work.
+
+- **The guard on build uploads.** `POST /applications/{id}/build` and `POST /applications/{id}/dev` take `X-Base-Build: <build id>`, the build the uploader's folder started from (`httpapi.CoworkingHandler.GuardUpload` → `SourceHistoryService.CheckBase`). Refused before anything is built:
+  - `409 newer_version` when the newest successful, kept build of the application or its dev copy is another one, or when the upload names none and someone else made the newest;
+  - `409 coworker_building` while someone else's build of either is queued or running;
+  - `400 unknown_base` for a base that isn't one of their successful builds.
+  The 409 body carries `head` (build, who, when). One person working alone is never refused. Not closed: two uploads in the same instant can both pass (the check runs before the build starts).
+- **Told.** After an upload succeeds, every other co-worker gets a `coworking` notification naming who deployed and to what.
+- **`GET /applications/{id}/head`** (co-workers only): the newest version, the caller's own newest, others' running builds, and who works on it. The MCP's `sync_application` uses it.
+- **Requests** (table `app_requests`, migration 0038; `service/request_service.go`):
+  - `GET /applications/{id}/requests[?all=true]`, `POST /applications/{id}/requests` `{title, detail, page, assignee_email}`, `POST /applications/{id}/requests/{requestId}/status` `{status, note}`;
+  - `GET /requests/waiting`: active requests across the caller's applications that are theirs to do.
+  - Statuses: open → in_progress → done / dismissed (a note required for both) → open again. A request for one co-worker only, or anyone; raised on a dev copy, it belongs to its application.
+  - Every step is audited (`request.raise/start/done/dismiss/reopen`) and notified to the others concerned.
+  - Only active owners, co-owners and contributors of the application; anyone else, administrators and approvers included, gets `403 not_a_coworker`.
+- **Dev copy ownership.** Someone who works on the application joins its dev copy with the same role the first time they deploy to it (`DevCopyService.joinCopy`; the primary owner joins as a co-owner). Before, only whoever made the copy could build on it, so a contributor added later was refused: found by the verification below. Revoking someone from the application revokes them on its live dev copy too. Known gap: if the person who made the copy (its primary owner) is revoked from the application, they stay the copy's primary owner; they are still not a co-worker (checkout, sync and requests count the application's owners only).
+
+Verified on the local stack with `services/mcp-server/scripts/verify_coworking.py`. It ran two employees, each with the real MCP server over stdio and their own folder, on one Go application's dev copy, with five real builds. All 34 checks passed:
+- The contributor checked out, saw the owner's request through `get_requests` (and was notified), took it, deployed a change and marked it done. The owner was told of the new version and of the request.
+- The owner's folder was then behind:
+  - their deploy was refused with `CONFLICT`, naming the contributor, and nothing was built;
+  - `sync_application` merged the two changes, made to different lines of `api/main.go`;
+  - the merged deploy served the contributor's greeting through the gateway.
+- Both then changed the same line:
+  - the second deploy was refused;
+  - sync reported the conflict, left the local file alone and put the other version under `conflicts/incoming`;
+  - deploys were refused until it was marked resolved; then the merged greeting was served.
+- A raw upload naming no base, while someone else made the newest version, got `409 newer_version`.
+- A stranger got `403` for the head and for reading or raising requests.
+- The audit log had `request.raise/start/done`.
+
+The Portal's **Requests** card was checked in a real browser (Playwright, through the gateway), 10 checks: the owner raised a request for the contributor; the contributor started it and marked it done with a note (Save stays disabled without one); it left the open list and showed among finished ones; both got the notifications.
+
+Unit tests: `internal/service/coworking_test.go`, the dev-copy join in `devcopy_service_test.go`, the revocation in `application_service_test.go`. Not verified: the LAN server (not deployed); the production path (`POST /build` with a base) against the live stack (unit tests, and the same guard as `/dev`).
+
 The platform owner decided that deployments needing approval (production)
 are approved by the platform administrator, who holds the private key. The
 platform only ever has the public key:

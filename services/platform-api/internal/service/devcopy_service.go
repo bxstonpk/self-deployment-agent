@@ -97,6 +97,39 @@ func (s *DevCopyService) requireOwner(ctx context.Context, applicationID, userID
 	return domain.ErrUnauthorized
 }
 
+// joinCopy makes someone who works on the application an owner of its dev
+// copy too, with the same role, the first time they deploy to it (DEC-040).
+// Without it, only whoever made the copy could build on it: a contributor
+// added later was refused. The application's primary owner joins as a
+// co-owner (the copy has its own primary: whoever made it).
+func (s *DevCopyService) joinCopy(ctx context.Context, parentID, copyID, userID string) error {
+	copyOwners, err := s.owners.ListForApplication(ctx, copyID)
+	if err != nil {
+		return err
+	}
+	for _, o := range copyOwners {
+		if o.UserID == userID && o.Status == "active" {
+			return nil
+		}
+	}
+	owners, err := s.owners.ListForApplication(ctx, parentID)
+	if err != nil {
+		return err
+	}
+	for _, o := range owners {
+		if o.UserID != userID || o.Status != "active" {
+			continue
+		}
+		role := o.OwnershipRole
+		if role == domain.OwnerRolePrimary {
+			role = domain.OwnerRoleSecondary
+		}
+		_, err := s.owners.AddOwner(ctx, copyID, userID, role, userID)
+		return err
+	}
+	return domain.ErrUnauthorized
+}
+
 // devCopyYAML is the application's deployment.yaml for its dev copy: its
 // own name, and no database backups.
 func devCopyYAML(original, name string) (string, error) {
@@ -198,6 +231,9 @@ func (s *DevCopyService) Deploy(ctx context.Context, caller domain.User, applica
 	switch {
 	case err == nil:
 		if err := s.requireNoHold(ctx, c.ApplicationID); err != nil {
+			return DevCopyResult{Copy: c}, err
+		}
+		if err := s.joinCopy(ctx, applicationID, c.ApplicationID, caller.ID); err != nil {
 			return DevCopyResult{Copy: c}, err
 		}
 		// The copy follows the application's deployment.yaml as it is now;

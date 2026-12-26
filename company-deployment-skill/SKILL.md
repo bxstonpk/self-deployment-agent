@@ -81,7 +81,8 @@ Every platform interaction goes through these, and nothing else:
 `delete_application`, `query_audit_log`, `list_notifications`,
 `mark_notification_read`, `get_application_inventory`,
 `get_deployment_activity`, `list_application_owners`,
-`grant_application_access`, `revoke_application_access`, `checkout_application`.
+`grant_application_access`, `revoke_application_access`, `checkout_application`,
+`sync_application`, `get_requests`, `raise_request`, `update_request`.
 
 (Thirteen of these are the platform's own documented tool catalog — the
 platform's docs describe this set as "12 tools" in several places while
@@ -227,7 +228,8 @@ this machine:
 4. **Understand it before changing it:** read `REVIEW.md` (workflow,
    structure, every file), `deployment.yaml` and `STANDARD.md` if present.
    Tell the employee in a few lines what the application does, which
-   build they got (`built_at`, `build_deployments`) and their role.
+   build they got (`built_at`, `build_deployments`) and their role. Then
+   `get_requests(application_id)` and mention what the others asked for.
 5. **Work as usual from here:** change the code, `check_project`, and
    `deploy_application` with that `application_id` and `project_path` to
    dev, then give them the url. Production is a separate step, as always.
@@ -238,9 +240,59 @@ What the checkout doesn't have, and what to tell the employee:
   tracked from here.
 - **No `.env` or secrets**: secrets stay on the platform and reach the
   application when it runs. Don't ask for them or recreate them.
-- **No merging**: if two people deploy, the later deploy replaces the
-  earlier. Tell them to agree with the other owners who changes what.
-  `list_application_owners` shows who they are.
+- **Its own record:** `.company-deploy/` in the folder remembers which
+  version it is. Leave it alone; it never leaves the machine.
+
+## Working together on an application
+
+Several people (owners, co-owners, contributors) can work on one
+application, each with Claude Code in their own folder. The platform keeps
+them from overwriting each other, like a git remote that refuses a push
+which isn't up to date.
+
+**At the start of a working session**, once: `get_requests()` (no
+application_id) shows what waits for this employee across every
+application they work on. Tell them briefly (who asked, what, which page)
+and ask which to do.
+
+**Before changing an application others also work on**, in a folder that
+already exists: `sync_application(project_path)`. It brings in what the
+others deployed since this folder's version:
+- `taken` / `removed`: their changes to files this employee didn't touch;
+- `merged`: files both changed, in different places; both changes kept;
+- `conflicts`: files both changed in the same place. The local file is
+  untouched; theirs is `.company-deploy/conflicts/incoming/<path>`, the
+  version both started from `.company-deploy/conflicts/base/<path>`.
+  Merge each so both people's changes survive. If the two changes really
+  contradict each other, ask the employee which wins. Then
+  `sync_application(project_path, conflicts_resolved=true)`. Deploys from
+  the folder are refused until then.
+Tell the employee whose changes came in.
+
+**When `deploy_application` answers `CONFLICT`** (`newer_version` or
+`coworker_building`): someone else deployed (or is building) a newer
+version since this folder's. Nothing was built. Run `sync_application`
+(after their build finishes, for `coworker_building`), check the merged
+result, then deploy again. Never work around it: no copying files over
+theirs, no fresh checkout to deploy from. That is exactly the lost work
+the check prevents.
+
+**Requests between co-workers:**
+- The employee wants someone else to change something ("บอกพี่สมชายว่าหน้า
+  dashboard ไม่สวย"): `raise_request(application_id, title, detail, page,
+  assignee_email)`. Use one line for the title, say what is wrong and what
+  they want in `detail`, and give the page. Leave out `assignee_email` for
+  anyone. `list_application_owners` shows who works on it.
+- When you start on one: `update_request(..., status="in_progress")`.
+- Once the change is deployed (to dev at least):
+  `update_request(..., status="done", note="what changed, where to see it")`.
+  Whoever raised it is told and can reopen it.
+- Won't be done: `status="dismissed"` with why, only after the employee
+  agrees.
+
+Everyone else who works on the application is notified each time someone
+deploys a new version. The Portal's application page shows the requests
+and who made the newest version.
 
 ## Starting a new application — the company standard
 

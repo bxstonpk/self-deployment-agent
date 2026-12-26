@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -15,6 +16,7 @@ from ..envelope import ErrorCode, ToolError, pending_approval, success
 from ..source_packer import PackError, pack_project
 from ..idempotency import IdempotencyConflict, IdempotencyStore
 from ..platform_client import PlatformClient
+from ..project_state import read_state, write_state
 
 # What happens to an application whose first build or deployment fails
 # (the platform owner, 2026-10-24).
@@ -117,12 +119,58 @@ async def _dev_data_choice(client: PlatformClient, application_id: str, dev_data
     return dev_data == "copy"
 
 
+def _coworker_refusal(exc: ToolError, project_path: str | None) -> ToolError:
+    """A co-worker's newer version would be replaced (DEC-040): say how to
+    bring it in."""
+    if exc.platform_code not in ("newer_version", "coworker_building"):
+        return exc
+    where = f'project_path="{project_path}"' if project_path else "the project folder"
+    return ToolError(ErrorCode.CONFLICT, (
+        f"{exc.message} Nothing was built. Call sync_application({where}) to bring their changes into this folder"
+        + (" once their build has finished" if exc.platform_code == "coworker_building" else "")
+        + ", check the result with the employee (tell them whose changes came in), then deploy again. Never work "
+        "around this: it is what keeps a co-worker's work from being lost."
+    ), platform_code=exc.platform_code)
+
+
+def _folder_state(project_path: str | None, application_id: str) -> tuple[Path | None, str | None]:
+    """The project folder and the build it last matched (DEC-040), refusing
+    a folder with unresolved conflicts or that is another application's."""
+    if not project_path:
+        return None, None
+    root = Path(project_path).expanduser()
+    state = read_state(root)
+    if not state:
+        return root, None
+    if state.get("conflicts"):
+        raise ToolError(ErrorCode.VALIDATION_ERROR, (
+            "this folder has conflicts from sync_application that aren't resolved yet: "
+            + ", ".join(state["conflicts"])
+            + ". Merge each one (the co-worker's version is under .company-deploy/conflicts/incoming/, the version "
+            "both started from under .company-deploy/conflicts/base/), keeping both people's changes, then call "
+            "sync_application(project_path, conflicts_resolved=true) and deploy again. Nothing was built."
+        ))
+    recorded = state.get("application_id")
+    if recorded and recorded != application_id:
+        raise ToolError(ErrorCode.VALIDATION_ERROR, (
+            f"this folder is application {recorded} (its .company-deploy/project.json), not {application_id}. "
+            "Deploy it with that application_id. Nothing was built."
+        ))
+    return root, state.get("base_build_id") or None
+
+
 async def _deploy_dev_copy(
     client: PlatformClient, application_id: str, source: bytes, test_run_id: str | None, packed: dict[str, Any] | None,
+    root: Path | None = None, base_build_id: str | None = None,
 ) -> dict[str, Any]:
-    res = await client.deploy_dev(application_id, source)
+    try:
+        res = await client.deploy_dev(application_id, source, base_build_id)
+    except ToolError as exc:
+        raise _coworker_refusal(exc, str(root) if root else None) from exc
     copy = res.get("dev_copy", {})
     build = res.get("build", {})
+    if root is not None and build.get("status") == "succeeded" and build.get("id"):
+        write_state(root, application_id, build["id"])
     deployment = res.get("deployment") or {}
     if build.get("status") == "failed":
         detail = (build.get("error_detail") or "no detail").removeprefix("build failed: ")
@@ -212,6 +260,7 @@ async def deploy_application(
     # no filesystem access to the project.
     if project_path and source_archive_base64:
         raise ToolError(ErrorCode.VALIDATION_ERROR, "pass project_path or source_archive_base64, not both")
+    root, base_build_id = _folder_state(project_path, application_id)
     fingerprint = (application_id, target_environment, version_reference, source_archive_base64, project_path,
                    run_tests, test_run_id, dev_data)
     if idempotency_key:
@@ -280,12 +329,17 @@ async def deploy_application(
     if to_dev_copy:
         if source_bytes is None:
             raise ToolError(ErrorCode.VALIDATION_ERROR, "a dev deployment needs the source: pass project_path")
-        result = await _deploy_dev_copy(client, application_id, source_bytes, test_run_id, packed)
+        result = await _deploy_dev_copy(client, application_id, source_bytes, test_run_id, packed, root, base_build_id)
         if idempotency_key:
             idempotency.store(idempotency_key, fingerprint, result)
         return result
     if source_bytes is not None:
-        build = await client.trigger_build(application_id, source_bytes)
+        try:
+            build = await client.trigger_build(application_id, source_bytes, base_build_id)
+        except ToolError as exc:
+            raise _coworker_refusal(exc, project_path) from exc
+        if root is not None and build.get("status") == "succeeded" and build.get("id"):
+            write_state(root, application_id, build["id"])
         if build.get("status") == "failed":
             category = build.get("error_category")
             detail = build.get("error_detail") or "build failed for an unspecified reason"

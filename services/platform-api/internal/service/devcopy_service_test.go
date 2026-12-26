@@ -91,6 +91,7 @@ type devCopyFixture struct {
 	build    domain.BuildStatus
 	hasDB    bool
 	held     map[string]bool // applications an administrator suspended
+	owners   *fakeOwnerRepo
 }
 
 func newDevCopies(t *testing.T) *devCopyFixture {
@@ -100,7 +101,8 @@ func newDevCopies(t *testing.T) *devCopyFixture {
 	f.apps = newFakeLifecycleRepo(domain.Application{ID: "app-1", Name: "leave", LifecycleStatus: domain.StatusRunning,
 		OwningDepartmentID: "hr", DeploymentYAMLDraft: devParentYAML})
 	owners := newFakeOwnerRepo()
-	owners.owners["app-1"] = []domain.ApplicationOwner{{ApplicationID: "app-1", UserID: "owner-1", Status: "active"}}
+	owners.owners["app-1"] = []domain.ApplicationOwner{{ApplicationID: "app-1", UserID: "owner-1", Status: "active", OwnershipRole: domain.OwnerRolePrimary}}
+	f.owners = owners
 	f.repo = &fakeDevCopyRepo{byApp: map[string]domain.DevCopy{}, names: map[string]string{"app-1": "leave"}}
 	n := 0
 	steps := service.DevCopySteps{
@@ -216,7 +218,7 @@ func TestDevCopy_FirstDevDeployMakesTheCopyTheNextOnesReuseIt(t *testing.T) {
 	// A service added to the application: the running copy takes it in
 	// place, nothing reset (its database and data stay).
 	a := f.apps.apps["app-1"]
-		a.DeploymentYAMLDraft = strings.Replace(devParentYAML, "database:", "  worker:\n    runtime: go\n    port: 8081\ndatabase:", 1)
+	a.DeploymentYAMLDraft = strings.Replace(devParentYAML, "database:", "  worker:\n    runtime: go\n    port: 8081\ndatabase:", 1)
 	f.apps.apps["app-1"] = a
 	f.calls = nil
 	if _, err := f.svc.Deploy(ctx, devOwner, "app-1", []byte("v3")); err != nil {
@@ -227,6 +229,38 @@ func TestDevCopy_FirstDevDeployMakesTheCopyTheNextOnesReuseIt(t *testing.T) {
 	}
 	if f.apps.apps["app-1"].LifecycleStatus != domain.StatusRunning {
 		t.Fatal("the application itself is untouched")
+	}
+}
+
+// Someone added to the application after its dev copy was made deploys to
+// it too (DEC-040): they join the copy with their role. Before, only whoever
+// made the copy could build on it.
+func TestDevCopy_ACoworkerAddedLaterJoinsTheCopy(t *testing.T) {
+	f := newDevCopies(t)
+	ctx := context.Background()
+	if _, err := f.svc.Deploy(ctx, devOwner, "app-1", []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	mate := domain.User{ID: "mate-1", Email: "mate@sti-th.com"}
+	if _, err := f.svc.Deploy(ctx, mate, "app-1", []byte("v2")); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("not on the application yet: %v", err)
+	}
+	_, _ = f.owners.AddOwner(ctx, "app-1", mate.ID, domain.OwnerRoleTechnical, devOwner.ID)
+	if _, err := f.svc.Deploy(ctx, mate, "app-1", []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	// (The fake Register makes no owners, so the owner joins here too.)
+	if _, err := f.svc.Deploy(ctx, devOwner, "app-1", []byte("v3")); err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]domain.OwnershipRole{}
+	for _, o := range f.owners.owners["dev-1"] {
+		if o.Status == "active" {
+			roles[o.UserID] = o.OwnershipRole
+		}
+	}
+	if roles[mate.ID] != domain.OwnerRoleTechnical || roles[devOwner.ID] != domain.OwnerRoleSecondary {
+		t.Fatalf("the contributor joins as a contributor, the primary owner as a co-owner: %v", roles)
 	}
 }
 
@@ -332,7 +366,9 @@ type fakeDeployDevCopies struct {
 	copied  []string
 }
 
-func (f *fakeDeployDevCopies) ParentOf(ctx context.Context, id string) (string, error) { return f.parents[id], nil }
+func (f *fakeDeployDevCopies) ParentOf(ctx context.Context, id string) (string, error) {
+	return f.parents[id], nil
+}
 func (f *fakeDeployDevCopies) DataSource(ctx context.Context, parentID string) (domain.DevCopy, string, error) {
 	if f.source.ApplicationID == "" {
 		return domain.DevCopy{}, "", domain.ErrDevDataNoDatabase

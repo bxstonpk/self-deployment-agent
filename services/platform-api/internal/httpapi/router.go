@@ -39,6 +39,8 @@ type RouterConfig struct {
 	TestRuns      *TestRunHandler
 	DevCopies     *DevCopyHandler
 	Sources       *SourceHandler
+	// Coworking: working together on an application (DEC-040).
+	Coworking *CoworkingHandler
 	Handoffs      *HandoffHandler
 	// Auth serves /auth/*. Nil under the dev-header mode, which has no
 	// accounts to sign in to.
@@ -148,12 +150,18 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		r.Get("/{id}/ownership-transfer", cfg.Applications.GetPendingTransfer)
 		r.Put("/{id}/deployment-yaml", cfg.Validation.SaveDeploymentYAML)
 		r.Post("/{id}/validate", cfg.Validation.Validate)
-		r.Post("/{id}/build", cfg.Builds.TriggerBuild)
+		r.Post("/{id}/build", guardUpload(cfg, cfg.Builds.TriggerBuild))
 		r.Get("/{id}/builds/latest", cfg.Builds.LatestBuild)
 		if cfg.Sources != nil {
 			r.Get("/{id}/sources", cfg.Sources.List)
 			r.Get("/{id}/sources/{buildId}", cfg.Sources.Source)
 			r.Get("/{id}/checkout", cfg.Sources.Checkout)
+		}
+		if cfg.Coworking != nil {
+			r.Get("/{id}/head", cfg.Coworking.Head)
+			r.Get("/{id}/requests", cfg.Coworking.ListRequests)
+			r.Post("/{id}/requests", cfg.Coworking.RaiseRequest)
+			r.Post("/{id}/requests/{requestId}/status", cfg.Coworking.MoveRequest)
 		}
 		if cfg.Handoffs != nil {
 			r.Post("/{id}/handoffs", cfg.Handoffs.Rebuild)
@@ -187,7 +195,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			r.Post("/{id}/schedules/{name}/run", cfg.Schedules.Run)
 		}
 		if cfg.DevCopies != nil {
-			r.Post("/{id}/dev", cfg.DevCopies.Deploy)
+			r.Post("/{id}/dev", guardUpload(cfg, cfg.DevCopies.Deploy))
 			r.Get("/{id}/dev", cfg.DevCopies.Get)
 			r.Delete("/{id}/dev", cfg.DevCopies.Reset)
 			r.Post("/{id}/dev/test-data", cfg.DevCopies.RecordTestData)
@@ -261,6 +269,14 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		})
 	}
 
+	if cfg.Coworking != nil {
+		r.Route("/requests", func(r chi.Router) {
+			useDevGuard(r, cfg)
+			r.Use(RequireAuth(cfg.Authenticator))
+			r.Get("/waiting", cfg.Coworking.Waiting)
+		})
+	}
+
 	r.Route("/notifications", func(r chi.Router) {
 		useDevGuard(r, cfg)
 		r.Use(RequireAuth(cfg.Authenticator))
@@ -313,4 +329,12 @@ func useDevGuard(r chi.Router, cfg RouterConfig) {
 	if cfg.AuthMode == "dev-header" {
 		r.Use(DevOnlyGuard(cfg.PlatformEnv))
 	}
+}
+
+// guardUpload puts the co-working check (DEC-040) around a build upload.
+func guardUpload(cfg RouterConfig, h http.HandlerFunc) http.HandlerFunc {
+	if cfg.Coworking == nil {
+		return h
+	}
+	return cfg.Coworking.GuardUpload(h)
 }

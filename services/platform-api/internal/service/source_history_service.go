@@ -67,6 +67,7 @@ type SourceHistoryService struct {
 	users       SourceUsers
 	admins      AdminChecker
 	audit       AuditRecorder
+	notifier    GovernanceNotifier
 	isApprover  func(email string) bool
 }
 

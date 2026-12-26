@@ -56,7 +56,8 @@ _WRONG_STATE_CODES = {
 _POLICY_CODES = {"admin_hold", "blocked_by_admin_concern"}
 
 # Codes that genuinely are Section 8's narrower CONFLICT definition.
-_CONFLICT_CODES = {"build_in_flight", "deployment_in_flight", "name_taken", "in_flight", "schedule_running"}
+_CONFLICT_CODES = {"build_in_flight", "deployment_in_flight", "name_taken", "in_flight", "schedule_running",
+                   "newer_version", "coworker_building"}
 
 _STATUS_TO_CODE = {
     400: ErrorCode.VALIDATION_ERROR,
@@ -89,6 +90,13 @@ def _map_error(status_code: int, body: dict[str, Any] | None) -> ToolError:
         mcp_code = _STATUS_TO_CODE.get(status_code, ErrorCode.INTERNAL_ERROR)
 
     return ToolError(mcp_code, message, platform_code=platform_code or None)
+
+
+def _upload_headers(base_build_id: str | None) -> dict[str, str]:
+    headers = {"Content-Type": "application/gzip"}
+    if base_build_id:
+        headers["X-Base-Build"] = base_build_id
+    return headers
 
 
 class PlatformClient:
@@ -276,12 +284,14 @@ class PlatformClient:
 
     # --- Dev copies (DEC-029 part 3) ----------------------------------------
 
-    async def deploy_dev(self, application_id: str, source_archive: bytes) -> dict[str, Any]:
+    async def deploy_dev(self, application_id: str, source_archive: bytes, base_build_id: str | None = None) -> dict[str, Any]:
         """Deploys to the application's dev copy, making it the first time:
-        as long as a build and a deploy take together."""
+        as long as a build and a deploy take together. base_build_id is the
+        build the folder started from (DEC-040): the platform refuses the
+        upload if a co-worker deployed a newer one since."""
         return await self._request(
             "POST", f"/applications/{application_id}/dev",
-            extra_headers={"Content-Type": "application/gzip"}, content=source_archive, timeout=900,
+            extra_headers=_upload_headers(base_build_id), content=source_archive, timeout=900,
         )
 
     async def get_dev_copy(self, application_id: str) -> dict[str, Any] | None:
@@ -351,7 +361,7 @@ class PlatformClient:
             json={"deployment_yaml": deployment_yaml},
         )
 
-    async def trigger_build(self, application_id: str, source_archive: bytes) -> dict[str, Any]:
+    async def trigger_build(self, application_id: str, source_archive: bytes, base_build_id: str | None = None) -> dict[str, Any]:
         """Not one of Section 13's tools on its own — deploy_application
         calls this internally when given source code, closing the gap
         documented in tools/deployment.py's module doc. Callable now for a
@@ -361,9 +371,31 @@ class PlatformClient:
         return await self._request(
             "POST",
             f"/applications/{application_id}/build",
-            extra_headers={"Content-Type": "application/gzip"},
+            extra_headers=_upload_headers(base_build_id),
             content=source_archive,
         )
+
+    # --- Working together (DEC-040) ----------------------------------------
+
+    async def get_head(self, application_id: str) -> dict[str, Any]:
+        """Where the application's versions stand: the newest, the caller's
+        own newest, others' builds still running, and who works on it."""
+        return await self._request("GET", f"/applications/{application_id}/head")
+
+    async def list_requests(self, application_id: str, include_finished: bool = False) -> list[dict[str, Any]]:
+        params = {"all": "true"} if include_finished else None
+        return (await self._request("GET", f"/applications/{application_id}/requests", params=params)).get("requests", [])
+
+    async def waiting_requests(self) -> list[dict[str, Any]]:
+        return (await self._request("GET", "/requests/waiting")).get("requests", [])
+
+    async def raise_request(self, application_id: str, title: str, detail: str, page: str, assignee_email: str) -> dict[str, Any]:
+        return await self._request("POST", f"/applications/{application_id}/requests", json={
+            "title": title, "detail": detail, "page": page, "assignee_email": assignee_email})
+
+    async def move_request(self, application_id: str, request_id: str, status: str, note: str) -> dict[str, Any]:
+        return await self._request("POST", f"/applications/{application_id}/requests/{request_id}/status",
+                                   json={"status": status, "note": note})
 
     async def validate_application(self, application_id: str) -> dict[str, Any]:
         return await self._request("POST", f"/applications/{application_id}/validate")

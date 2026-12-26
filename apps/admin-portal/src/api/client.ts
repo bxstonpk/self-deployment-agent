@@ -1095,3 +1095,81 @@ export function closeConcern(identity: Identity, concernId: string, note: string
 export function reopenConcern(identity: Identity, concernId: string, note: string): Promise<AdminConcern> {
   return request(identity, "POST", `/admin/concerns/${concernId}/reopen`, { json: { note } });
 }
+
+// --- Working together (DEC-040) ---------------------------------------------
+// The people who work on an application (its owners, co-owners and
+// contributors) pass requests to each other; the head says who made the
+// newest version. Anyone else gets 403 not_a_coworker.
+
+export interface HeadBuild {
+  build_id: string;
+  application_name: string;
+  dev_copy: boolean;
+  by: string;
+  at: string;
+}
+
+export interface Coworker {
+  email: string;
+  role: "primary" | "secondary" | "technical";
+}
+
+export interface ApplicationHead {
+  application_id: string;
+  application_name: string;
+  your_role: string;
+  head: HeadBuild | null;
+  mine: HeadBuild | null;
+  building: HeadBuild[];
+  coworkers: Coworker[];
+}
+
+export type RequestStatus = "open" | "in_progress" | "done" | "dismissed";
+
+export interface AppRequest {
+  id: string;
+  application_id: string;
+  application_name: string;
+  status: RequestStatus;
+  title: string;
+  detail: string;
+  page: string;
+  raised_by_email: string;
+  raised_at: string;
+  assignee_email: string;
+  started_by_email?: string;
+  started_at?: string;
+  resolved_by_email?: string;
+  resolved_at?: string;
+  resolution_note?: string;
+  updated_at: string;
+}
+
+export interface NewAppRequest {
+  title: string;
+  detail: string;
+  page: string;
+  assignee_email: string;
+}
+
+export function getApplicationHead(identity: Identity, applicationId: string): Promise<ApplicationHead> {
+  return request(identity, "GET", `/applications/${applicationId}/head`);
+}
+
+export function listRequests(identity: Identity, applicationId: string, all = false): Promise<{ requests: AppRequest[] }> {
+  return request(identity, "GET", `/applications/${applicationId}/requests${all ? "?all=true" : ""}`);
+}
+
+export function raiseRequest(identity: Identity, applicationId: string, input: NewAppRequest): Promise<AppRequest> {
+  return request(identity, "POST", `/applications/${applicationId}/requests`, { json: input });
+}
+
+export function moveRequest(
+  identity: Identity,
+  applicationId: string,
+  requestId: string,
+  status: RequestStatus,
+  note: string,
+): Promise<AppRequest> {
+  return request(identity, "POST", `/applications/${applicationId}/requests/${requestId}/status`, { json: { status, note } });
+}
