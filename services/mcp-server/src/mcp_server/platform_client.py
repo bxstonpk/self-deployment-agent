@@ -421,6 +421,28 @@ class PlatformClient:
             raise _map_error(resp.status_code, body)
         return resp.content
 
+    # --- Checkout: a co-worker takes the source (DEC-039) -------------------
+
+    async def checkout(self, application_id: str, build_id: str | None = None) -> tuple[bytes, dict[str, str]]:
+        """A build's kept source and what it is (the X-* headers). The
+        platform lets only the application's owners, co-owners and
+        contributors check it out."""
+        params = {"build": build_id} if build_id else None
+        try:
+            resp = await self._client.request(
+                "GET", f"/applications/{application_id}/checkout", headers=self._headers(), params=params
+            )
+        except httpx.RequestError as exc:
+            raise ToolError(ErrorCode.INTERNAL_ERROR, f"could not reach the Platform API: {exc}") from exc
+        if resp.status_code >= 400:
+            try:
+                body = resp.json()
+            except ValueError:
+                body = None
+            raise _map_error(resp.status_code, body)
+        headers = {k.lower(): v for k, v in resp.headers.items() if k.lower().startswith("x-")}
+        return resp.content, headers
+
     async def decide_approval(self, deployment_id: str, decision: str, reason: str, signed_at: str, signature: str) -> dict[str, Any]:
         return await self._request("POST", f"/approvals/{deployment_id}/decision", json={
             "decision": decision, "reason": reason, "signed_at": signed_at, "signature": signature,

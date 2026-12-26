@@ -38,7 +38,7 @@ something this server works around by dropping one):
 | `restart_application` | 13.12 | `POST .../restart` | |
 | `delete_application` | 13.13 | `GET /applications/{id}`, `POST .../archive` (if `running`), `POST .../delete` | Orchestrates two Platform API calls behind one tool — see below |
 
-Plus eight tools **beyond** Section 13's original catalog — Modules W
+Plus nine tools **beyond** Section 13's original catalog — Modules W
 (Audit Log), X (Notification), AB (Reporting) and E's ownership
 management all shipped after that catalog was written, so the doc has no
 section number for them:
@@ -53,6 +53,7 @@ section number for them:
 | `list_application_owners` | `GET /applications/{id}/owners` | |
 | `grant_application_access` | `POST /applications/{id}/owners` | `access_level` is `co_owner` or `contributor`; anything else (including `primary`) is rejected before the platform is called |
 | `revoke_application_access` | `DELETE /applications/{id}/owners/{userId}` | |
+| `checkout_application` | `GET /applications/{id}/checkout` | DEC-039. Only the application's owners, co-owners and contributors (the platform checks; administrators and approvers are refused too). Unpacks the newest successful build (application or dev copy), or `build_id`'s, into a **new, empty** folder: checks the SHA-256 first, refuses absolute paths, `..`, links and special files and anything over 500 MB before writing a byte. Verified: `scripts/verify_checkout.py` |
 
 And six **development governance** tools (DEC-029): the company standard
 from the moment an application is started. Every rule is the Platform

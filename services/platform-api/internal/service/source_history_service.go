@@ -66,6 +66,7 @@ type SourceHistoryService struct {
 	copies      SourceCopies
 	users       SourceUsers
 	admins      AdminChecker
+	audit       AuditRecorder
 	isApprover  func(email string) bool
 }
 
@@ -168,6 +169,11 @@ func (s *SourceHistoryService) List(ctx context.Context, caller domain.User, app
 	if err := s.authorize(ctx, caller, members); err != nil {
 		return nil, err
 	}
+	return s.listFamily(ctx, members)
+}
+
+// listFamily is every build of the members, newest first, unchecked.
+func (s *SourceHistoryService) listFamily(ctx context.Context, members []familyMember) ([]SourceEntry, error) {
 	emails := map[string]string{}
 	out := []SourceEntry{}
 	for _, m := range members {
