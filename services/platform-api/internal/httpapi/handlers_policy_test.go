@@ -24,7 +24,7 @@ func policyOf(t *testing.T, h *PolicyHandler) map[string]any {
 func TestPolicy_ReportsTheConfiguredApprovalRules(t *testing.T) {
 	got := policyOf(t, NewPolicyHandler(
 		[]domain.Environment{domain.EnvironmentDev, domain.EnvironmentProduction},
-		[]domain.ApproverKey{{Email: "prasit.k@sti-th.com"}},
+		func() []domain.ApproverKey { return []domain.ApproverKey{{Email: "prasit.k@sti-th.com"}} },
 	))
 	if !reflect.DeepEqual(got["approval_required_environments"], []any{"dev", "production"}) {
 		t.Errorf("environments: %v", got["approval_required_environments"])

@@ -19,6 +19,7 @@ import { Handoffs } from "./pages/Handoffs";
 import { Concerns } from "./pages/Concerns";
 import { Account } from "./pages/Account";
 import { Users } from "./pages/Users";
+import { AuthShell } from "./components/AuthShell";
 // Loaded when opened: it carries the markdown renderer and the signing code,
 // which nobody else needs.
 // Lazy: it carries ECharts, which nobody else needs.
@@ -122,15 +123,9 @@ function Layout({ children }: { children: React.ReactNode }) {
   // background, with no navigation to offer yet.
   if (!identity) {
     return (
-      <div className="auth-shell">
-        <header className="auth-brand">
-          <Link to="/applications" className="app-title">
-            <BrandMark />
-            <span>Company Deployment Platform</span>
-          </Link>
-        </header>
-        <main className="auth-main">{children}</main>
-      </div>
+      <AuthShell>
+        <main id="main">{children}</main>
+      </AuthShell>
     );
   }
 
@@ -138,20 +133,17 @@ function Layout({ children }: { children: React.ReactNode }) {
   // whatever the address (the Platform API refuses the rest meanwhile).
   if (identity.mustChangePassword) {
     return (
-      <div className="auth-shell">
-        <header className="auth-brand">
-          <span className="app-title">
-            <BrandMark />
-            <span>Company Deployment Platform</span>
-          </span>
-          <button className="button-signout" onClick={signOut}>
-            Sign out
-          </button>
-        </header>
-        <main className="auth-main">
+      <AuthShell>
+        <main id="main">
           <Account />
+          <p className="auth-alt">
+            Not you?{" "}
+            <button type="button" className="link-button" onClick={signOut}>
+              Sign out
+            </button>
+          </p>
         </main>
-      </div>
+      </AuthShell>
     );
   }
 

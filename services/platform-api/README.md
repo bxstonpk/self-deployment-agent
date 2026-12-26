@@ -2642,7 +2642,7 @@ The seeded rows are deleted at the end.
 
 ### Approving in the Admin Portal
 
-An approver (an account in `PLATFORM_APPROVER_KEYS`; `/auth/me` carries `is_approver`) gets an **Approvals** page with a count of what's waiting. Each deployment opens to:
+An approver (an account with a key in `PLATFORM_APPROVER_KEYS` or added on the Users page, DEC-038; `/auth/me` carries `is_approver`) gets an **Approvals** page with a count of what's waiting. Each deployment opens to:
 - its REVIEW.md, rendered;
 - every file of the build. The archive is downloaded through `GET /approvals/{id}/source` and must match the SHA-256 that will be signed, or it can't be approved from the Portal.
 - the test report and scans;
@@ -3729,8 +3729,90 @@ when it was set, created, last sign-in, and `is_admin` / `is_approver`.
 `account` and `users` are reserved application names and Portal paths in
 the gateway.
 
-**Authorization is unchanged** (DEC-002): there is still no role beyond
-application ownership. Authentication only makes the "who" real.
+**Authorization is unchanged** (DEC-002), except for the two platform
+roles below: administrator and approver.
+
+### User access control: administrators and approver keys (DEC-038)
+
+```
+GET    /admin/access              -> {admins, keys, signed_approvals}
+PUT    /admin/access/admins/{id}  -> make the account an administrator
+DELETE /admin/access/admins/{id}  -> remove one made here
+POST   /admin/access/keys         {key, label} -> add an approver key
+DELETE /admin/access/keys/{id}    -> remove one added here
+```
+
+**Two sources.**
+- `PLATFORM_ADMIN_EMAILS` and `PLATFORM_APPROVER_KEYS` still count. They
+  are listed with `source: "settings"` and the API won't change them
+  (`409 set_in_settings`).
+- Administrators can add to them from the Portal's **Users** page
+  (`source: "portal"`, migration `0037`: `platform_admins`,
+  `approver_keys`).
+
+`service.EmailAdminDirectory` answers `IsAdmin`, `IsApprover` and `Keys`
+from both sources. It keeps the Portal's part in memory, read at start
+and after every change. So a grant counts on the very next request, with
+no restart, and the per-request checks don't query the database. One
+platform-api process makes every change, so the copy can't go stale.
+
+**The rules.**
+- Only an administrator, from a Portal session. An employee gets 403; an
+  API key gets `403 session_required`.
+- Not one's own administrator access (`400 revoke_own_admin`), so at
+  least one administrator always remains.
+- **Keys:**
+  - A key is the line `company-deploy approver keygen` prints
+    (`email=ed25519:<base64>`), or `400 bad_approver_key`. The email must
+    be an account's (404).
+  - A key already in use, under any email, settings included, is
+    `409 approver_key_exists`.
+  - Only the public key is stored. A removed key stays as a row with
+    `revoked_at`.
+  - The last key can't be removed (`409 last_approver_key`). With no key
+    at all, owners approve their own production deployments, so the Portal
+    must never be the way that happens.
+- **Approvals follow the keys at once.** The approval service is always
+  created and reads the keys on each call. `DeploymentService` asks
+  whether any key exists at each decision: adding the first key makes
+  signed approval required immediately. `/policy` reports the current
+  approvers.
+- Every change is audited (`access.*`, resource type `user`) and notified
+  (category `account`) to every administrator, every approver and the
+  account concerned.
+
+**Known gaps.**
+- A stolen administrator session can add a key and then approve
+  production with it. Before DEC-038 that needed access to the host. The
+  notifications and the audit trail make it visible; nothing prevents it,
+  and there is no setting to turn the Portal's part off.
+- No history page of past grants beyond the audit log.
+
+**Verified** (`scripts/verify_access.py`, 38 checks, all passed on
+2026-12-26 against the local stack). It restarts platform-api with a
+fresh administrator and no `PLATFORM_APPROVER_KEYS`, then checks:
+- who may read and change access, including an API key's refusal;
+- IT made an administrator is one on their very next request. IT can't
+  remove their own access or the settings administrator's.
+- with no key, the owner approves a real production deployment of a Go
+  application;
+- a key made by `company-deploy approver keygen`, pasted through the API:
+  - IT is an approver at once and `/policy` reports signed approval;
+  - the duplicate and a non-key are refused, and the last key can't be
+    removed;
+  - the next production deployment refuses the owner
+    (`signed_approval_required`), and `company-deploy approve` with IT's
+    key puts it live;
+- a second key added, IT's removed: IT is no longer an approver;
+- the audit entries and the notifications;
+- after a restart, the Portal's administrator and key are still there.
+
+Also driven in a browser through the gateway: making an administrator and
+adding a key on the Users page, and the last key's **Remove** disabled.
+
+**Found by verifying it:** none in the new code. The script first left a
+key behind when it crashed (its cleanup now always runs), and needed
+`review_document` in the production deploy request.
 
 ### The dev-header mode
 

@@ -110,7 +110,7 @@ func newApprovalFixture(t *testing.T) *approvalFixture {
 		clock:   time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC),
 	}
 	fx.svc = NewApprovalService(fx.records, ApprovalLookups{Deployments: depLookup{fx.lookups}, Builds: buildLookup{fx.lookups},
-		Apps: appLookup{}, Users: userLookup{}}, fx.decider, &memAlertNotifier{}, keys)
+		Apps: appLookup{}, Users: userLookup{}}, fx.decider, &memAlertNotifier{}, StaticApproverKeys(keys))
 	fx.svc.now = func() time.Time { return fx.clock }
 	return fx
 }

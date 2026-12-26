@@ -42,6 +42,7 @@ export function SignIn() {
   return (
     <div className="page page-narrow">
       <h1>Sign in</h1>
+      <p className="lede">Use your company email and the password you set when you registered.</p>
       {error && (
         <div className="error-banner" role="alert">
           {error}

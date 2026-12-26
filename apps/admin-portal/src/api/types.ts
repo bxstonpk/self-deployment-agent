@@ -412,6 +412,36 @@ export interface AuthUser {
   password_must_change?: boolean;
 }
 
+// User access control (GET /admin/access, DEC-038). "settings" comes from
+// the platform's .env and can't be changed in the Portal.
+export type AccessSource = "settings" | "portal";
+
+export interface AccessAdmin {
+  user_id?: string;
+  email: string;
+  full_name?: string;
+  source: AccessSource;
+  granted_by?: string;
+  granted_at?: string;
+}
+
+export interface AccessKey {
+  id?: string;
+  user_id?: string;
+  email: string;
+  fingerprint: string;
+  label?: string;
+  source: AccessSource;
+  added_by?: string;
+  added_at?: string;
+}
+
+export interface AccessOverview {
+  admins: AccessAdmin[];
+  keys: AccessKey[];
+  signed_approvals: boolean;
+}
+
 // One account as administrators see it (GET /admin/users, DEC-037).
 export interface AccountSummary {
   id: string;

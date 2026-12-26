@@ -39,6 +39,12 @@ const ACCOUNTS = [
   },
 ];
 
+const ACCESS = {
+  admins: [{ email: "admin@example.com", source: "settings" }],
+  keys: [{ email: "admin@example.com", fingerprint: "SHA256:settingskey", source: "settings" }],
+  signed_approvals: true,
+};
+
 async function fillPasswords(current: string, next: string, again = next) {
   const user = userEvent.setup();
   await user.type(screen.getByLabelText(/current password|temporary password/i), current);
@@ -171,6 +177,7 @@ describe("Users: administrator's password reset (DEC-037)", () => {
           jsonResponse({ user: { id: "u-bob", email: "bob@example.com" }, temporary_password: "ABCD-EFGH-JKLM-NPQR" }),
         );
       }
+      if (url.endsWith("/admin/access")) return Promise.resolve(jsonResponse(ACCESS));
       const users = reset ? [ACCOUNTS[0], { ...ACCOUNTS[1], password_must_change: true }] : ACCOUNTS;
       return Promise.resolve(jsonResponse({ users }));
     });
@@ -179,7 +186,7 @@ describe("Users: administrator's password reset (DEC-037)", () => {
     const user = userEvent.setup();
     renderWithProviders(<Users />, { route: "/users" });
 
-    const own = (await screen.findByText("admin@example.com")).closest("tr")!;
+    const own = (await screen.findAllByText("admin@example.com"))[0].closest("tr")!;
     expect(within(own).queryByRole("button", { name: /reset password/i })).toBeNull();
     expect(within(own).getByText("administrator")).toBeInTheDocument();
     expect(within(own).getByText("approver")).toBeInTheDocument();
@@ -196,7 +203,9 @@ describe("Users: administrator's password reset (DEC-037)", () => {
   });
 
   it("does nothing when the administrator cancels", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ users: ACCOUNTS }));
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(jsonResponse(url.endsWith("/admin/access") ? ACCESS : { users: ACCOUNTS })),
+    );
     vi.stubGlobal("fetch", fetchMock);
     vi.stubGlobal("confirm", () => false);
     const user = userEvent.setup();
